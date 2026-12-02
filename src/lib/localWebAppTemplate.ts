@@ -301,6 +301,12 @@ const LIVE_KEYWORDS = [
 
 // --- Concurrency & Session Guards ---
 const activeSessions = new Map();
+let sessionEpoch = crypto.randomUUID();
+
+function kickAllRemoteVisitors() {
+  activeSessions.clear();
+  sessionEpoch = crypto.randomUUID();
+}
 
 function isLoopbackAddr(addr) {
   const ip = String(addr || '');
@@ -326,6 +332,11 @@ function isDirectLocalOwner(req) {
   return isLoopbackAddr(req.socket?.remoteAddress) && !isTunnelOrProxy(req);
 }
 
+function isLinkPreviewBot(req) {
+  const ua = String(req.headers['user-agent'] || '').toLowerCase();
+  return /whatsapp|telegrambot|facebookexternalhit|twitterbot|slackbot|discordbot|linkedinbot|applebot|skypeuripreview/.test(ua);
+}
+
 function parseCookies(cookieHeader) {
   const out = {};
   for (const part of String(cookieHeader || '').split(';')) {
@@ -340,34 +351,45 @@ function parseCookies(cookieHeader) {
 
 function pruneSessions(now) {
   for (const [sid, ts] of activeSessions.entries()) {
-    if (now - ts > SESSION_TTL_MS) {
+    if (now - ts > SESSION_TTL_MS || !sid.startsWith(sessionEpoch + ':')) {
       activeSessions.delete(sid);
     }
   }
 }
 
-function checkVisitorAdmission(req, res) {
+function checkVisitorAdmission(req, isApiRoute) {
+  if (isDirectLocalOwner(req)) {
+    return { allowed: true, sid: 'owner', isNewCookie: false, kicked: false };
+  }
+
+  if (!isApiRoute && isLinkPreviewBot(req)) {
+    return { allowed: true, sid: null, isNewCookie: false, kicked: false };
+  }
+
   const now = Date.now();
   pruneSessions(now);
 
   const cookies = parseCookies(req.headers.cookie);
   const headerSid = String(req.headers['x-arttrack-session'] || '').trim();
-  const existingSid = headerSid || cookies.arttrack_sid || '';
-  const isOwnerLocalhost = isDirectLocalOwner(req);
+  const existingSid = cookies.arttrack_sid || headerSid || '';
 
-  if (existingSid && activeSessions.has(existingSid)) {
+  if (existingSid && existingSid.startsWith(sessionEpoch + ':') && activeSessions.has(existingSid)) {
     activeSessions.set(existingSid, now);
-    return { allowed: true, sid: existingSid, isNewCookie: false };
+    return { allowed: true, sid: existingSid, isNewCookie: false, kicked: false };
   }
 
-  // Reserve owner access on localhost; enforce MAX_ACTIVE_USERS for remote/tunnel visitors
-  if (!isOwnerLocalhost && activeSessions.size >= MAX_ACTIVE_USERS) {
-    return { allowed: false, sid: null, isNewCookie: false };
+  // If a remote tab makes an API request with an evicted/stale session token, reject instead of silently taking a slot
+  if (isApiRoute && existingSid) {
+    return { allowed: false, sid: null, isNewCookie: false, kicked: true };
   }
 
-  const sid = existingSid || crypto.randomUUID();
+  if (activeSessions.size >= MAX_ACTIVE_USERS) {
+    return { allowed: false, sid: null, isNewCookie: false, kicked: false };
+  }
+
+  const sid = sessionEpoch + ':' + crypto.randomUUID();
   activeSessions.set(sid, now);
-  return { allowed: true, sid, isNewCookie: !cookies.arttrack_sid };
+  return { allowed: true, sid, isNewCookie: true, kicked: false };
 }
 
 let runningCurations = 0;
@@ -402,7 +424,7 @@ const tunnelState = {
 };
 
 let tunnelProc = null;
-let tunnelStopRequested = false;
+let tunnelGeneration = 0;
 let tunnelStartPromise = null;
 
 function execFileAsync(cmd, args) {
@@ -493,37 +515,86 @@ async function ensureCloudflaredBinary() {
   return { binPath: localBin, source: 'local' };
 }
 
-function stopCloudflareTunnel() {
-  tunnelStopRequested = true;
-  if (tunnelProc) {
-    try { tunnelProc.kill(); } catch {}
-    tunnelProc = null;
-  }
+function killTunnelProcNow(proc) {
+  if (!proc) return;
+  try {
+    if (process.platform === 'win32' && proc.pid) {
+      execFile('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {});
+    } else {
+      proc.kill('SIGTERM');
+    }
+  } catch {}
+}
+
+async function stopCloudflareTunnelAsync() {
+  tunnelGeneration++;
+  const proc = tunnelProc;
+  tunnelProc = null;
   tunnelState.status = 'stopped';
   tunnelState.publicUrl = null;
   tunnelState.error = null;
+  if (!proc) return;
+
+  await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    proc.once('close', finish);
+    killTunnelProcNow(proc);
+    setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch {}
+      finish();
+    }, 1500);
+  });
+}
+
+function stopCloudflareTunnel() {
+  tunnelGeneration++;
+  const proc = tunnelProc;
+  tunnelProc = null;
+  tunnelState.status = 'stopped';
+  tunnelState.publicUrl = null;
+  tunnelState.error = null;
+  killTunnelProcNow(proc);
 }
 
 function startCloudflareTunnel() {
-  if (tunnelStartPromise) return tunnelStartPromise;
+  const myGen = ++tunnelGeneration;
 
   tunnelStartPromise = (async () => {
-    if (tunnelProc) {
-      tunnelStopRequested = true;
-      try { tunnelProc.kill(); } catch {}
-      tunnelProc = null;
-    }
-
-    tunnelStopRequested = false;
+    const oldProc = tunnelProc;
+    tunnelProc = null;
     tunnelState.enabled = true;
     tunnelState.status = 'starting';
     tunnelState.publicUrl = null;
     tunnelState.error = null;
 
+    if (oldProc) {
+      await new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        oldProc.once('close', finish);
+        killTunnelProcNow(oldProc);
+        setTimeout(() => {
+          try { oldProc.kill('SIGKILL'); } catch {}
+          finish();
+        }, 1500);
+      });
+    }
+
+    if (myGen !== tunnelGeneration) return;
+
     try {
       const { binPath, source } = await ensureCloudflaredBinary();
       tunnelState.binarySource = source;
-      if (tunnelStopRequested) return;
+      if (myGen !== tunnelGeneration) return;
 
       tunnelState.status = 'starting';
       const proc = spawn(
@@ -533,14 +604,60 @@ function startCloudflareTunnel() {
       );
       tunnelProc = proc;
 
-      const handleChunk = (chunk) => {
-        const text = String(chunk || '');
-        const match = text.match(/https:\\/\\/[a-z0-9-]+\\.trycloudflare\\.com/i);
-        if (match && !tunnelState.publicUrl) {
-          tunnelState.publicUrl = match[0];
+      let candidateUrl = null;
+      let connectionRegistered = false;
+      let verifyStarted = false;
+
+      const verifyAndPromoteUrl = async () => {
+        if (verifyStarted || !candidateUrl) return;
+        verifyStarted = true;
+        tunnelState.status = 'verifying';
+
+        // Wait up to 4.5s for cloudflared to report Registered tunnel connection
+        for (let i = 0; i < 15 && !connectionRegistered; i++) {
+          if (myGen !== tunnelGeneration || tunnelProc !== proc) return;
+          await new Promise((r) => setTimeout(r, 300));
+        }
+
+        // Probe /api/health through Cloudflare edge so the URL already responds when copied to mobile
+        for (let attempt = 0; attempt < 8; attempt++) {
+          if (myGen !== tunnelGeneration || tunnelProc !== proc) return;
+          try {
+            const probe = await fetch(candidateUrl + '/api/health', {
+              signal: AbortSignal.timeout(2200),
+            });
+            if (probe.ok) {
+              if (myGen !== tunnelGeneration || tunnelProc !== proc) return;
+              tunnelState.publicUrl = candidateUrl;
+              tunnelState.status = 'ready';
+              tunnelState.error = null;
+              console.log('Acceso móvil/externo (Cloudflare Quick Tunnel): ' + candidateUrl);
+              return;
+            }
+          } catch {
+            // DNS/edge propagation still settling
+          }
+          await new Promise((r) => setTimeout(r, 850));
+        }
+
+        if (myGen === tunnelGeneration && tunnelProc === proc && connectionRegistered) {
+          tunnelState.publicUrl = candidateUrl;
           tunnelState.status = 'ready';
           tunnelState.error = null;
-          console.log('Acceso móvil/externo (Cloudflare Quick Tunnel): ' + match[0]);
+          console.log('Acceso móvil/externo (Cloudflare Quick Tunnel): ' + candidateUrl);
+        }
+      };
+
+      const handleChunk = (chunk) => {
+        if (myGen !== tunnelGeneration || tunnelProc !== proc) return;
+        const text = String(chunk || '');
+        if (/registered tunnel connection|connection\\s+[a-f0-9-]+\\s+registered/i.test(text)) {
+          connectionRegistered = true;
+        }
+        const match = text.match(/https:\\/\\/[a-z0-9-]+\\.trycloudflare\\.com/i);
+        if (match && !candidateUrl) {
+          candidateUrl = match[0];
+          verifyAndPromoteUrl();
         }
       };
 
@@ -548,29 +665,28 @@ function startCloudflareTunnel() {
       proc.stderr?.on('data', handleChunk);
 
       proc.on('error', (err) => {
-        if (tunnelProc === proc) tunnelProc = null;
-        if (!tunnelStopRequested) {
-          tunnelState.status = 'error';
-          tunnelState.publicUrl = null;
-          tunnelState.error = err?.message || 'Error al iniciar cloudflared.';
-        }
+        if (myGen !== tunnelGeneration || tunnelProc !== proc) return;
+        tunnelProc = null;
+        tunnelState.status = 'error';
+        tunnelState.publicUrl = null;
+        tunnelState.error = err?.message || 'Error al iniciar cloudflared.';
       });
 
       proc.on('close', (code) => {
-        if (tunnelProc === proc) tunnelProc = null;
-        if (!tunnelStopRequested && tunnelState.status !== 'error') {
+        if (myGen !== tunnelGeneration || tunnelProc !== proc) return;
+        tunnelProc = null;
+        if (tunnelState.status !== 'error' && tunnelState.status !== 'stopped') {
           tunnelState.status = 'error';
           tunnelState.publicUrl = null;
           tunnelState.error = 'El túnel Cloudflare se cerró inesperadamente (código ' + (code ?? '?') + ').';
         }
       });
     } catch (err) {
+      if (myGen !== tunnelGeneration) return;
       tunnelState.status = 'error';
       tunnelState.publicUrl = null;
       tunnelState.error = err?.message || 'No se pudo iniciar Cloudflare Quick Tunnel.';
       console.warn('[Cloudflare Tunnel]', tunnelState.error);
-    } finally {
-      tunnelStartPromise = null;
     }
   })();
 
@@ -1191,7 +1307,32 @@ const server = http.createServer(async (req, res) => {
   try {
     const urlObj = new URL(req.url || '/', 'http://localhost:' + PORT);
 
+    if (req.method === 'GET' && urlObj.pathname === '/favicon.ico') {
+      const icoPath = path.join(__dirname, 'arttrack.ico');
+      if (fs.existsSync(icoPath)) {
+        res.writeHead(200, { 'Content-Type': 'image/x-icon', 'Cache-Control': 'public, max-age=86400' });
+        res.end(fs.readFileSync(icoPath));
+      } else {
+        res.writeHead(204);
+        res.end();
+      }
+      return;
+    }
+
+    if (req.method === 'GET' && urlObj.pathname === '/arttrack.png') {
+      const pngPath = path.join(__dirname, 'arttrack.png');
+      if (fs.existsSync(pngPath)) {
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
+        res.end(fs.readFileSync(pngPath));
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+      return;
+    }
+
     if (req.method === 'GET' && urlObj.pathname === '/api/health') {
+      pruneSessions(Date.now());
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, activeUsers: activeSessions.size, maxActiveUsers: MAX_ACTIVE_USERS }));
       return;
@@ -1203,9 +1344,10 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify({ error: 'Solo permitido desde este ordenador.' }));
         return;
       }
+      kickAllRemoteVisitors();
+      stopCloudflareTunnel();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true }));
-      stopCloudflareTunnel();
       setTimeout(() => process.exit(0), 120);
       return;
     }
@@ -1216,9 +1358,10 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify({ error: 'Solo permitido desde este ordenador.' }));
         return;
       }
+      kickAllRemoteVisitors();
       startCloudflareTunnel();
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, tunnel: getNetworkInfo().tunnel }));
+      res.end(JSON.stringify({ ok: true, tunnel: getNetworkInfo().tunnel, activeUsers: 0 }));
       return;
     }
 
@@ -1228,21 +1371,38 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify({ error: 'Solo permitido desde este ordenador.' }));
         return;
       }
-      stopCloudflareTunnel();
+      kickAllRemoteVisitors();
+      await stopCloudflareTunnelAsync();
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, tunnel: getNetworkInfo().tunnel }));
+      res.end(JSON.stringify({ ok: true, tunnel: getNetworkInfo().tunnel, activeUsers: 0 }));
       return;
     }
 
-    const admission = checkVisitorAdmission(req, res);
+    if (req.method === 'POST' && urlObj.pathname === '/api/sessions/kick') {
+      if (!isDirectLocalOwner(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Solo permitido desde este ordenador.' }));
+        return;
+      }
+      kickAllRemoteVisitors();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, activeUsers: 0 }));
+      return;
+    }
+
+    const isApiRoute = urlObj.pathname.startsWith('/api/');
+    const admission = checkVisitorAdmission(req, isApiRoute);
     if (!admission.allowed) {
-      const msg = 'Aforo completo: actualmente hay ' + MAX_ACTIVE_USERS + ' personas usando Mostaza ArtTracks en este servidor. Inténtalo de nuevo en unos minutos.';
-      if (urlObj.pathname.startsWith('/api/')) {
-        res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ error: msg }));
+      const msg = admission.kicked
+        ? 'Tu sesión se cerró porque el anfitrión reinició o cerró el acceso. Recarga la página con el enlace actual.'
+        : 'Aforo completo: actualmente hay ' + MAX_ACTIVE_USERS + ' visitantes usando Mostaza ArtTracks en este servidor. Inténtalo de nuevo en unos minutos.';
+      const status = admission.kicked ? 401 : 503;
+      if (isApiRoute) {
+        res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: msg, kicked: admission.kicked }));
       } else {
-        res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end('<!doctype html><html lang="es"><body style="background:#0b0d10;color:#f3f4f6;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center;"><div style="max-width:440px;background:#12151b;border:1px solid rgba(255,255,255,0.12);border-radius:12px;padding:24px;"><h2 style="margin-bottom:8px;">Servidor en capacidad máxima</h2><p style="color:#9ca3af;font-size:14px;">' + msg + '</p></div></body></html>');
+        res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><html lang="es"><body style="background:#0b0d10;color:#f3f4f6;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;text-align:center;"><div style="max-width:440px;background:#12151b;border:1px solid rgba(255,255,255,0.12);border-radius:12px;padding:24px;"><h2 style="margin-bottom:8px;">' + (admission.kicked ? 'Sesión cerrada' : 'Servidor en capacidad máxima') + '</h2><p style="color:#9ca3af;font-size:14px;">' + msg + '</p></div></body></html>');
       }
       return;
     }
@@ -1307,16 +1467,18 @@ server.on('error', (err) => {
 });
 
 process.on('SIGINT', () => {
+  kickAllRemoteVisitors();
   stopCloudflareTunnel();
   process.exit(0);
 });
 process.on('SIGTERM', () => {
+  kickAllRemoteVisitors();
   stopCloudflareTunnel();
   process.exit(0);
 });
 process.on('exit', () => {
   if (tunnelProc) {
-    try { tunnelProc.kill(); } catch {}
+    killTunnelProcNow(tunnelProc);
   }
 });
 
@@ -1514,11 +1676,15 @@ function buildLocalIndexHtml(): string {
             <span id="tunnelLabel" style="color:#9ca3af;">Cloudflare Quick Tunnel: </span>
             <a id="tunnelUrl" class="tunnel-url" href="#" target="_blank" rel="noopener noreferrer"></a>
           </div>
-          <div id="lanFallback" class="hidden" style="font-size:11.5px;color:#9ca3af;"></div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;font-size:11.5px;color:#9ca3af;">
+            <span id="visitorCounter">Visitantes conectados: 0 / 6</span>
+            <span id="lanFallback" class="hidden"></span>
+          </div>
         </div>
         <div class="tunnel-actions">
           <button id="copyTunnelBtn" type="button" class="btn-sec hidden">Copiar URL pública</button>
-          <button id="restartTunnelBtn" type="button" class="btn-sec">Reiniciar túnel</button>
+          <button id="kickUsersBtn" type="button" class="btn-sec">Expulsar visitantes</button>
+          <button id="restartTunnelBtn" type="button" class="btn-sec">Nuevo enlace</button>
           <button id="stopTunnelBtn" type="button" class="btn-sec hidden">Desactivar</button>
         </div>
       </div>
@@ -1587,19 +1753,27 @@ function buildLocalIndexHtml(): string {
     </div>
 
     <script>
-      const sessionId = sessionStorage.getItem('arttrack_sid') || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
-      sessionStorage.setItem('arttrack_sid', sessionId);
-      const apiHeaders = { 'Content-Type': 'application/json', 'x-arttrack-session': sessionId };
+      const apiHeaders = { 'Content-Type': 'application/json' };
 
       const tunnelBar = document.getElementById('tunnelBar');
       const tunnelLabel = document.getElementById('tunnelLabel');
       const tunnelUrlEl = document.getElementById('tunnelUrl');
+      const visitorCounterEl = document.getElementById('visitorCounter');
       const lanFallbackEl = document.getElementById('lanFallback');
       const copyTunnelBtn = document.getElementById('copyTunnelBtn');
+      const kickUsersBtn = document.getElementById('kickUsersBtn');
       const restartTunnelBtn = document.getElementById('restartTunnelBtn');
       const stopTunnelBtn = document.getElementById('stopTunnelBtn');
 
       let tunnelPollTimer = null;
+      let tunnelPollIntervalMs = 0;
+
+      function scheduleTunnelPoll(ms) {
+        if (tunnelPollTimer && tunnelPollIntervalMs === ms) return;
+        if (tunnelPollTimer) clearInterval(tunnelPollTimer);
+        tunnelPollIntervalMs = ms;
+        tunnelPollTimer = setInterval(refreshNetworkInfo, ms);
+      }
 
       function applyNetworkInfo(info) {
         if (!info || !info.isOwner || !info.tunnel) {
@@ -1609,17 +1783,20 @@ function buildLocalIndexHtml(): string {
         }
 
         tunnelBar.classList.remove('hidden');
+        visitorCounterEl.textContent =
+          'Visitantes conectados: ' + (info.activeUsers || 0) + ' / ' + (info.maxActiveUsers || 6);
+
         const t = info.tunnel;
         const lanUrl = info.lanUrls && info.lanUrls[0];
         if (lanUrl) {
-          lanFallbackEl.textContent = 'Wi-Fi local (sin internet externo): ' + lanUrl;
+          lanFallbackEl.textContent = '· Wi-Fi local: ' + lanUrl;
           lanFallbackEl.classList.remove('hidden');
         } else {
           lanFallbackEl.classList.add('hidden');
         }
 
         if (t.status === 'ready' && t.publicUrl) {
-          tunnelLabel.textContent = 'Acceso público móvil y PC (sin Tailscale): ';
+          tunnelLabel.textContent = 'Acceso público móvil y PC (listo): ';
           tunnelUrlEl.textContent = t.publicUrl;
           tunnelUrlEl.href = t.publicUrl;
           tunnelUrlEl.style.pointerEvents = 'auto';
@@ -1633,20 +1810,20 @@ function buildLocalIndexHtml(): string {
               setTimeout(() => { copyTunnelBtn.textContent = 'Copiar URL pública'; }, 1800);
             } catch {}
           };
-          if (tunnelPollTimer) { clearInterval(tunnelPollTimer); tunnelPollTimer = null; }
-        } else if (t.status === 'downloading' || t.status === 'starting') {
+          scheduleTunnelPoll(4500);
+        } else if (t.status === 'downloading' || t.status === 'starting' || t.status === 'verifying') {
           tunnelLabel.textContent = 'Cloudflare Quick Tunnel: ';
           tunnelUrlEl.textContent = t.status === 'downloading'
             ? 'Descargando cloudflared (solo la primera vez)...'
+            : t.status === 'verifying'
+            ? 'Comprobando que el nuevo enlace responda en internet...'
             : 'Generando enlace HTTPS público automático...';
           tunnelUrlEl.removeAttribute('href');
           tunnelUrlEl.style.pointerEvents = 'none';
           copyTunnelBtn.classList.add('hidden');
           stopTunnelBtn.classList.remove('hidden');
           restartTunnelBtn.textContent = 'Reiniciar túnel';
-          if (!tunnelPollTimer) {
-            tunnelPollTimer = setInterval(refreshNetworkInfo, 1800);
-          }
+          scheduleTunnelPoll(1200);
         } else if (t.status === 'error') {
           tunnelLabel.textContent = 'Cloudflare Quick Tunnel (error): ';
           tunnelUrlEl.textContent = t.error || 'No se pudo conectar el túnel.';
@@ -1655,32 +1832,46 @@ function buildLocalIndexHtml(): string {
           copyTunnelBtn.classList.add('hidden');
           stopTunnelBtn.classList.add('hidden');
           restartTunnelBtn.textContent = 'Reintentar túnel';
-          if (tunnelPollTimer) { clearInterval(tunnelPollTimer); tunnelPollTimer = null; }
+          scheduleTunnelPoll(5000);
         } else {
           tunnelLabel.textContent = 'Acceso público desactivado: ';
-          tunnelUrlEl.textContent = 'Solo modo local en este equipo.';
+          tunnelUrlEl.textContent = 'Solo modo local en este equipo (visitantes expulsados).';
           tunnelUrlEl.removeAttribute('href');
           tunnelUrlEl.style.pointerEvents = 'none';
           copyTunnelBtn.classList.add('hidden');
           stopTunnelBtn.classList.add('hidden');
           restartTunnelBtn.textContent = 'Activar Quick Tunnel';
-          if (tunnelPollTimer) { clearInterval(tunnelPollTimer); tunnelPollTimer = null; }
+          scheduleTunnelPoll(5000);
         }
       }
 
       async function refreshNetworkInfo() {
         try {
-          const r = await fetch('/api/network-info', { headers: { 'x-arttrack-session': sessionId } });
+          const r = await fetch('/api/network-info');
           if (r.ok) applyNetworkInfo(await r.json());
         } catch {}
       }
+
+      kickUsersBtn.onclick = async () => {
+        kickUsersBtn.disabled = true;
+        try {
+          const r = await fetch('/api/sessions/kick', { method: 'POST', headers: apiHeaders });
+          if (r.ok) {
+            kickUsersBtn.textContent = 'Expulsados';
+            setTimeout(() => { kickUsersBtn.textContent = 'Expulsar visitantes'; }, 1600);
+          }
+          await refreshNetworkInfo();
+        } finally {
+          kickUsersBtn.disabled = false;
+        }
+      };
 
       restartTunnelBtn.onclick = async () => {
         restartTunnelBtn.disabled = true;
         try {
           await fetch('/api/tunnel/restart', { method: 'POST', headers: apiHeaders });
           await refreshNetworkInfo();
-          if (!tunnelPollTimer) tunnelPollTimer = setInterval(refreshNetworkInfo, 1800);
+          scheduleTunnelPoll(1200);
         } finally {
           restartTunnelBtn.disabled = false;
         }
@@ -1738,13 +1929,14 @@ function buildLocalIndexHtml(): string {
         suggestions.classList.remove('hidden');
         suggestions.innerHTML = '<div style="padding:10px;font-size:12px;color:#9ca3af;">Buscando artistas...</div>';
         searchTimer = setTimeout(async () => {
-          const res = await fetch('/api/artists?q=' + encodeURIComponent(q), { headers: { 'x-arttrack-session': sessionId } });
-          const data = await res.json();
-          suggestions.innerHTML = '';
-          if (!res.ok) {
-            suggestions.innerHTML = '<div style="padding:10px;font-size:12px;color:#fca5a5;">' + (data.error || 'Error al buscar.') + '</div>';
-            return;
-          }
+          try {
+            const res = await fetch('/api/artists?q=' + encodeURIComponent(q));
+            const data = await res.json();
+            suggestions.innerHTML = '';
+            if (!res.ok) {
+              suggestions.innerHTML = '<div style="padding:10px;font-size:12px;color:#fca5a5;">' + (data.error || 'Error al buscar.') + '</div>';
+              return;
+            }
           if (!data.artists || data.artists.length === 0) {
             suggestions.innerHTML = '<div style="padding:10px;font-size:12px;color:#9ca3af;">Sin sugerencias exactas; pulsa Generar igualmente.</div>';
             return;
@@ -1769,8 +1961,11 @@ function buildLocalIndexHtml(): string {
               submitBtn.textContent = 'Generar éxitos de ' + a.name;
               runCuration(a.name);
             };
-            suggestions.appendChild(btn);
-          });
+              suggestions.appendChild(btn);
+            });
+          } catch {
+            suggestions.innerHTML = '<div style="padding:10px;font-size:12px;color:#fca5a5;">No se pudo conectar con el servidor local.</div>';
+          }
         }, 220);
       });
 
@@ -2016,6 +2211,7 @@ let tray = null;
 let serverChild = null;
 let serverOwnedByUs = false;
 let isQuitting = false;
+let shutdownDone = false;
 let latestPublicUrl = null;
 let networkPollTimer = null;
 
@@ -2071,12 +2267,13 @@ async function ensureLocalServer() {
 }
 
 async function shutdownOwnedServer() {
-  if (!serverOwnedByUs) return;
+  if (shutdownDone) return;
+  shutdownDone = true;
   serverOwnedByUs = false;
   try {
     await fetch('http://127.0.0.1:' + PORT + '/api/shutdown', {
       method: 'POST',
-      signal: AbortSignal.timeout(1200),
+      signal: AbortSignal.timeout(1500),
     });
   } catch {}
   if (serverChild) {
@@ -2378,9 +2575,13 @@ app.on('second-instance', () => {
   showMainWindow();
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (e) => {
   isQuitting = true;
   if (networkPollTimer) clearInterval(networkPollTimer);
+  if (!shutdownDone) {
+    e.preventDefault();
+    shutdownOwnedServer().finally(() => app.quit());
+  }
 });
 
 app.on('window-all-closed', (e) => {
