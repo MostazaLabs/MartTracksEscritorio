@@ -5,7 +5,7 @@ import JSZip from 'jszip';
 import { buildLocalWebAppFiles } from '../../src/lib/localWebAppTemplate.ts';
 
 const root = process.cwd();
-const outDir = path.join(root, 'dist-pc', 'Mostaza-ArtTracks');
+const outDir = path.join(root, 'dist-pc', 'MartTracks-Escritorio');
 
 fs.rmSync(path.join(root, 'dist-pc'), { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
@@ -53,7 +53,7 @@ for (let i = 0; i < 20; i++) {
       }
       const htmlRes = await fetch(`http://127.0.0.1:${testPort}/`);
       const html = await htmlRes.text();
-      if (!htmlRes.ok || !html.includes('Mostaza ArtTracks')) {
+      if (!htmlRes.ok || !html.includes('MartTracks Escritorio')) {
         throw new Error('Local index.html check failed');
       }
       ready = true;
@@ -76,7 +76,7 @@ if (!ready) {
 }
 
 // 3. Write clean PKZIP 2.0 (Windows Explorer compatible) and tar.gz (macOS / Linux with +x permissions)
-const outZipPath = path.join(root, 'Mostaza-ArtTracks-PC.zip');
+const outZipPath = path.join(root, 'MartTracks-Escritorio-PC.zip');
 let builtWithSystemZip = false;
 try {
   const pyScript = [
@@ -106,8 +106,8 @@ if (!builtWithSystemZip) {
 }
 
 execSync(
-  `tar -czf "${path.join(root, 'Mostaza-ArtTracks-Mac-Linux.tar.gz')}" -C "${path.join(root, 'dist-pc')}" Mostaza-ArtTracks`,
+  `tar -czf "${path.join(root, 'MartTracks-Escritorio-Mac-Linux.tar.gz')}" -C "${path.join(root, 'dist-pc')}" MartTracks-Escritorio`,
   { stdio: 'inherit' }
 );
 
-console.log('Paquetes PC generados y verificados: Mostaza-ArtTracks-PC.zip y Mostaza-ArtTracks-Mac-Linux.tar.gz');
+console.log('Paquetes PC generados y verificados: MartTracks-Escritorio-PC.zip y MartTracks-Escritorio-Mac-Linux.tar.gz');

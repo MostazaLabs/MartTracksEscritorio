@@ -1,4 +1,4 @@
-name: Empaquetar Mostaza ArtTracks PC
+name: Empaquetar MartTracks Escritorio PC
 
 on:
   push:
@@ -39,8 +39,8 @@ jobs:
       - name: Subir paquetes PC como artefacto de Actions
         uses: actions/upload-artifact@v4
         with:
-          name: Mostaza-ArtTracks-PC
-          path: dist-pc/Mostaza-ArtTracks/
+          name: MartTracks-Escritorio-PC
+          path: dist-pc/MartTracks-Escritorio/
           compression-level: 0
           retention-days: 90
 
@@ -49,11 +49,11 @@ jobs:
         continue-on-error: true
         with:
           tag_name: latest
-          name: Mostaza ArtTracks PC (Windows, macOS y Linux)
+          name: MartTracks Escritorio PC (Windows, macOS y Linux)
           body: |
-            Descarga directa de **Mostaza ArtTracks** para PC (Windows, macOS y Linux) verificada y empaquetada automáticamente por GitHub Actions.
+            Descarga directa de **MartTracks Escritorio** para PC (Windows, macOS y Linux) verificada y empaquetada automáticamente por GitHub Actions.
             Incluye instalador para Windows (`Instalar-Windows.bat`) en el Menú de Inicio (acceso directo en Escritorio opcional), ventana independiente con navegador interno, icono activo en la bandeja del sistema, script para macOS/Linux (`iniciar-mac-linux.sh`) y túnel público automático con Cloudflare Quick Tunnel.
             MostazaLabs: División comercial de la Asociación Pirata Ibérica.
           files: |
-            Mostaza-ArtTracks-PC.zip
-            Mostaza-ArtTracks-Mac-Linux.tar.gz
+            MartTracks-Escritorio-PC.zip
+            MartTracks-Escritorio-Mac-Linux.tar.gz

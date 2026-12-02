@@ -7,5 +7,5 @@ coverage/
 .env*
 !.env.example
 dist-pc/
-Mostaza-ArtTracks-PC.zip
-Mostaza-ArtTracks-Mac-Linux.tar.gz
+MartTracks-Escritorio-PC.zip
+MartTracks-Escritorio-Mac-Linux.tar.gz

@@ -410,7 +410,7 @@ export default function App() {
             <div className="h-44 w-44 overflow-hidden rounded-xl border border-white/10 bg-[#12151B]">
               <img
                 src="/src/assets/images/arttrack_studio_emblem_1795187434131.jpg"
-                alt="Emblema de vinilo y portada estática de Mostaza ArtTracks"
+                alt="Emblema de vinilo y portada estática de MartTracks Escritorio"
                 referrerPolicy="no-referrer"
                 decoding="async"
                 className="h-full w-full object-cover"
@@ -464,7 +464,7 @@ export default function App() {
 
       <footer className="border-t border-white/8 py-6">
         <div className="mx-auto flex max-w-[1360px] flex-col sm:flex-row items-center justify-between gap-4 px-6 text-xs text-[#6B7280]">
-          <span>Mostaza ArtTracks · MostazaLabs</span>
+          <span>MartTracks Escritorio · MostazaLabs</span>
           <span>MostazaLabs: División comercial de la Asociación Pirata Ibérica</span>
         </div>
       </footer>

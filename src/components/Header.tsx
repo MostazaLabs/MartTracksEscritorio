@@ -13,7 +13,7 @@ export function Header({ onDownloadWebApp, isDownloadingWebApp }: HeaderProps) {
           href="#generador"
           className="font-display text-lg font-bold tracking-tight text-[#F3F4F6] whitespace-nowrap shrink-0"
         >
-          Mostaza ArtTracks
+          MartTracks Escritorio
         </a>
 
         <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#9CA3AF]">

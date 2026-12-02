@@ -705,7 +705,7 @@ function getNetworkInfo() {
   }
 
   return {
-    appName: 'Mostaza ArtTracks',
+    appName: 'MartTracks Escritorio',
     port: PORT,
     lanUrls,
     localUrl: 'http://localhost:' + PORT,
@@ -1395,7 +1395,7 @@ const server = http.createServer(async (req, res) => {
     if (!admission.allowed) {
       const msg = admission.kicked
         ? 'Tu sesión se cerró porque el anfitrión reinició o cerró el acceso. Recarga la página con el enlace actual.'
-        : 'Aforo completo: actualmente hay ' + MAX_ACTIVE_USERS + ' visitantes usando Mostaza ArtTracks en este servidor. Inténtalo de nuevo en unos minutos.';
+        : 'Aforo completo: actualmente hay ' + MAX_ACTIVE_USERS + ' visitantes usando MartTracks Escritorio en este servidor. Inténtalo de nuevo en unos minutos.';
       const status = admission.kicked ? 401 : 503;
       if (isApiRoute) {
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1459,7 +1459,7 @@ const server = http.createServer(async (req, res) => {
 
 server.on('error', (err) => {
   if (err?.code === 'EADDRINUSE') {
-    console.log('Mostaza ArtTracks ya estaba ejecutándose en el puerto ' + PORT + '.');
+    console.log('MartTracks Escritorio ya estaba ejecutándose en el puerto ' + PORT + '.');
     process.exit(0);
   }
   console.error(err);
@@ -1484,7 +1484,7 @@ process.on('exit', () => {
 
 server.listen(PORT, HOST, () => {
   const net = getNetworkInfo();
-  console.log('\\nMostaza ArtTracks (MostazaLabs) ejecutándose en: ' + net.localUrl);
+  console.log('\\nMartTracks Escritorio (MostazaLabs) ejecutándose en: ' + net.localUrl);
   if (net.lanUrls.length > 0) {
     console.log('Red local Wi-Fi: ' + net.lanUrls[0]);
   }
@@ -1568,7 +1568,7 @@ function buildLocalIndexHtml(): string {
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Mostaza ArtTracks · MostazaLabs</title>
+    <title>MartTracks Escritorio · MostazaLabs</title>
     <style>
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body {
@@ -1666,7 +1666,7 @@ function buildLocalIndexHtml(): string {
   <body>
     <div class="shell">
       <header>
-        <div class="brand">Mostaza ArtTracks</div>
+        <div class="brand">MartTracks Escritorio</div>
         <span style="font-size:12px;color:#9ca3af;">MostazaLabs · Hasta 6 usuarios simultáneos</span>
       </header>
 
@@ -1747,7 +1747,7 @@ function buildLocalIndexHtml(): string {
         </div>
       </div>
       <footer style="margin-top:32px;padding-top:16px;border-top:1px solid rgba(255,255,255,0.08);display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:12px;color:#6b7280;">
-        <span>Mostaza ArtTracks · MostazaLabs</span>
+        <span>MartTracks Escritorio · MostazaLabs</span>
         <span>MostazaLabs: División comercial de la Asociación Pirata Ibérica</span>
       </footer>
     </div>
@@ -2134,10 +2134,10 @@ function buildLocalIndexHtml(): string {
 function buildLocalPackageJson(): string {
   return JSON.stringify(
     {
-      name: 'mostaza-arttracks-desktop',
+      name: 'marttracks-escritorio',
       version: '1.0.0',
       private: true,
-      description: 'Mostaza ArtTracks — Ventana propia con navegador interno y Cloudflare Quick Tunnel',
+      description: 'MartTracks Escritorio — Ventana propia con navegador interno y Cloudflare Quick Tunnel',
       main: 'desktop/main.cjs',
       scripts: {
         start: 'electron desktop/main.cjs',
@@ -2291,7 +2291,7 @@ function serializeState() {
   const navHist = active?.view?.webContents?.navigationHistory;
   return {
     activeTabId,
-    activeUrl: active?.isHome ? 'Mostaza ArtTracks (Local)' : (active?.url || ''),
+    activeUrl: active?.isHome ? 'MartTracks Escritorio (Local)' : (active?.url || ''),
     canGoBack: Boolean(navHist ? navHist.canGoBack() : active?.view?.webContents?.canGoBack()),
     canGoForward: Boolean(navHist ? navHist.canGoForward() : active?.view?.webContents?.canGoForward()),
     isLoading: Boolean(active?.isLoading),
@@ -2352,7 +2352,7 @@ function createTab(initialUrl, isHome = false) {
 
   const tab = {
     id: nextTabId++,
-    title: isHome ? 'Mostaza ArtTracks' : 'Cargando...',
+    title: isHome ? 'MartTracks Escritorio' : 'Cargando...',
     url: initialUrl,
     isHome,
     isLoading: true,
@@ -2388,7 +2388,7 @@ function createTab(initialUrl, isHome = false) {
 
   view.webContents.on('page-title-updated', (_e, title) => {
     if (tab.isHome) {
-      tab.title = 'Mostaza ArtTracks';
+      tab.title = 'MartTracks Escritorio';
     } else if (title && title.trim()) {
       tab.title = title.trim();
     }
@@ -2431,9 +2431,9 @@ function showMainWindow() {
 
 function buildTrayMenu() {
   const items = [
-    { label: 'Mostaza ArtTracks · Activo (:' + PORT + ')', enabled: false },
+    { label: 'MartTracks Escritorio · Activo (:' + PORT + ')', enabled: false },
     { type: 'separator' },
-    { label: 'Abrir Mostaza ArtTracks', click: () => showMainWindow() },
+    { label: 'Abrir MartTracks Escritorio', click: () => showMainWindow() },
     {
       label: 'Nueva búsqueda en navegador interno',
       click: () => {
@@ -2455,7 +2455,7 @@ function buildTrayMenu() {
   items.push(
     { type: 'separator' },
     {
-      label: 'Cerrar Mostaza ArtTracks por completo',
+      label: 'Cerrar MartTracks Escritorio por completo',
       click: async () => {
         isQuitting = true;
         await shutdownOwnedServer();
@@ -2481,8 +2481,8 @@ async function refreshTunnelForTray() {
         tray.setContextMenu(buildTrayMenu());
         tray.setToolTip(
           latestPublicUrl
-            ? 'Mostaza ArtTracks · Activo (' + latestPublicUrl + ')'
-            : 'Mostaza ArtTracks · Activo (puerto ' + PORT + ')'
+            ? 'MartTracks Escritorio · Activo (' + latestPublicUrl + ')'
+            : 'MartTracks Escritorio · Activo (puerto ' + PORT + ')'
         );
       }
     }
@@ -2493,7 +2493,7 @@ function setupTray() {
   const iconFile = process.platform === 'win32' ? 'arttrack.ico' : 'arttrack.png';
   const iconPath = path.join(APP_ROOT, iconFile);
   tray = new Tray(iconPath);
-  tray.setToolTip('Mostaza ArtTracks · Activo (puerto ' + PORT + ')');
+  tray.setToolTip('MartTracks Escritorio · Activo (puerto ' + PORT + ')');
   tray.setContextMenu(buildTrayMenu());
   tray.on('click', () => showMainWindow());
   tray.on('double-click', () => showMainWindow());
@@ -2602,7 +2602,7 @@ app.whenReady().then(async () => {
     height: 820,
     minWidth: 780,
     minHeight: 540,
-    title: 'Mostaza ArtTracks',
+    title: 'MartTracks Escritorio',
     icon: path.join(APP_ROOT, iconFile),
     backgroundColor: '#0B0D10',
     autoHideMenuBar: true,
@@ -2639,7 +2639,7 @@ function buildDesktopShellHtml(): string {
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Mostaza ArtTracks</title>
+    <title>MartTracks Escritorio</title>
     <style>
       * { box-sizing: border-box; margin: 0; padding: 0; }
       html, body {
@@ -2778,13 +2778,13 @@ function buildDesktopShellHtml(): string {
       <div id="tabsScroll" class="tabs-scroll"></div>
       <button id="newTabBtn" class="btn-icon" title="Nueva búsqueda o pestaña interna">+</button>
       <button id="trayBtn" class="btn-icon" title="Ocultar en la barra inferior (bandeja)">Ocultar</button>
-      <button id="quitBtn" class="btn-icon btn-danger" title="Cerrar Mostaza ArtTracks por completo">Salir</button>
+      <button id="quitBtn" class="btn-icon btn-danger" title="Cerrar MartTracks Escritorio por completo">Salir</button>
     </div>
     <form id="navForm" class="nav-bar">
       <button id="backBtn" type="button" class="btn-icon" title="Atrás">←</button>
       <button id="fwdBtn" type="button" class="btn-icon" title="Adelante">→</button>
       <button id="reloadBtn" type="button" class="btn-icon" title="Recargar">↻</button>
-      <button id="homeBtn" type="button" class="btn-icon btn-home" title="Volver a Mostaza ArtTracks">App</button>
+      <button id="homeBtn" type="button" class="btn-icon btn-home" title="Volver a MartTracks Escritorio">App</button>
       <div class="omnibox">
         <input id="urlInput" type="text" placeholder="Buscar en navegador interno o escribir una URL (ej. music.youtube.com)..." autocomplete="off" />
         <button type="submit" class="btn-go">Buscar / Ir</button>
@@ -2828,7 +2828,7 @@ function buildDesktopShellHtml(): string {
 
           const span = document.createElement('span');
           span.className = 'tab-title';
-          span.textContent = t.isHome ? '● Mostaza ArtTracks' : (t.title || 'Pestaña');
+          span.textContent = t.isHome ? '● MartTracks Escritorio' : (t.title || 'Pestaña');
           el.appendChild(span);
 
           if (!t.isHome) {
@@ -2890,7 +2890,7 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
     { name: 'desktop/preload.cjs', content: buildDesktopPreloadCjs() },
     { name: 'desktop/shell.html', content: buildDesktopShellHtml() },
     {
-      name: 'Mostaza ArtTracks.vbs',
+      name: 'MartTracks Escritorio.vbs',
       content:
         'Set fso = CreateObject("Scripting.FileSystemObject")\r\n' +
         'dir = fso.GetParentFolderName(WScript.ScriptFullName)\r\n' +
@@ -2919,10 +2919,10 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
       content:
         '@echo off\r\n' +
         'setlocal\r\n' +
-        'title Instalador de Mostaza ArtTracks\r\n' +
+        'title Instalador de MartTracks Escritorio\r\n' +
         'where node >nul 2>nul\r\n' +
         'if errorlevel 1 (\r\n' +
-        '  echo Necesitas Node.js 18 o superior para instalar Mostaza ArtTracks: https://nodejs.org\r\n' +
+        '  echo Necesitas Node.js 18 o superior para instalar MartTracks Escritorio: https://nodejs.org\r\n' +
         '  pause\r\n' +
         '  exit /b 1\r\n' +
         ')\r\n' +
@@ -2934,12 +2934,17 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
         ')\r\n' +
         'set "SRC_DIR=%~dp0"\r\n' +
         'if "%SRC_DIR:~-1%"=="\\" set "SRC_DIR=%SRC_DIR:~0,-1%"\r\n' +
-        'set "INSTALL_DIR=%LOCALAPPDATA%\\Programs\\MostazaArtTracks"\r\n' +
+        'set "INSTALL_DIR=%LOCALAPPDATA%\\Programs\\MartTracksEscritorio"\r\n' +
         'echo.\r\n' +
-        'echo Instalando Mostaza ArtTracks en "%INSTALL_DIR%"...\r\n' +
+        'echo Instalando MartTracks Escritorio en "%INSTALL_DIR%"...\r\n' +
         'powershell -NoProfile -Command "try { Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/api/shutdown | Out-Null } catch {}"\r\n' +
+        'taskkill /f /im electron.exe /fi "WINDOWTITLE eq Mostaza ArtTracks*" >nul 2>nul\r\n' +
+        'taskkill /f /im electron.exe /fi "WINDOWTITLE eq MartTracks Escritorio*" >nul 2>nul\r\n' +
         'if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"\r\n' +
         'if not exist "%INSTALL_DIR%\\desktop" mkdir "%INSTALL_DIR%\\desktop"\r\n' +
+        'if exist "%LOCALAPPDATA%\\Programs\\MostazaArtTracks\\bin" if not exist "%INSTALL_DIR%\\bin" (\r\n' +
+        '  robocopy "%LOCALAPPDATA%\\Programs\\MostazaArtTracks\\bin" "%INSTALL_DIR%\\bin" /E >nul\r\n' +
+        ')\r\n' +
         'robocopy "%SRC_DIR%" "%INSTALL_DIR%" /E /XD node_modules bin /XF .env arttrack.log >nul\r\n' +
         'cd /d "%INSTALL_DIR%"\r\n' +
         'echo.\r\n' +
@@ -2951,18 +2956,25 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
         '  exit /b 1\r\n' +
         ')\r\n' +
         'powershell -NoProfile -ExecutionPolicy Bypass -Command "' +
+        '$legacy = @(' +
+        '(Join-Path ([Environment]::GetFolderPath(\'Programs\')) \'Mostaza ArtTracks.lnk\'),' +
+        '(Join-Path ([Environment]::GetFolderPath(\'Desktop\')) \'Mostaza ArtTracks.lnk\'),' +
+        '(Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'Mostaza ArtTracks.lnk\'),' +
+        '(Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'Mostaza ArtTracks Servidor.lnk\')' +
+        '); foreach ($p in $legacy) { if (Test-Path $p) { Remove-Item $p -Force } }; ' +
+        'Remove-Item -Path \'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MostazaArtTracks\' -Recurse -Force -ErrorAction SilentlyContinue; ' +
         '$startMenu = [Environment]::GetFolderPath(\'Programs\'); ' +
         '$ws = New-Object -ComObject WScript.Shell; ' +
-        '$sc = $ws.CreateShortcut((Join-Path $startMenu \'Mostaza ArtTracks.lnk\')); ' +
+        '$sc = $ws.CreateShortcut((Join-Path $startMenu \'MartTracks Escritorio.lnk\')); ' +
         '$sc.TargetPath = \'wscript.exe\'; ' +
-        '$sc.Arguments = [char]34 + $env:INSTALL_DIR + \'\\Mostaza ArtTracks.vbs\' + [char]34; ' +
+        '$sc.Arguments = [char]34 + $env:INSTALL_DIR + \'\\MartTracks Escritorio.vbs\' + [char]34; ' +
         '$sc.WorkingDirectory = $env:INSTALL_DIR; ' +
         '$sc.IconLocation = $env:INSTALL_DIR + \'\\arttrack.ico,0\'; ' +
-        '$sc.Description = \'Mostaza ArtTracks\'; ' +
+        '$sc.Description = \'MartTracks Escritorio\'; ' +
         '$sc.Save(); ' +
-        '$reg = \'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MostazaArtTracks\'; ' +
+        '$reg = \'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MartTracksEscritorio\'; ' +
         'New-Item -Path $reg -Force | Out-Null; ' +
-        'Set-ItemProperty -Path $reg -Name DisplayName -Value \'Mostaza ArtTracks\'; ' +
+        'Set-ItemProperty -Path $reg -Name DisplayName -Value \'MartTracks Escritorio\'; ' +
         'Set-ItemProperty -Path $reg -Name Publisher -Value \'MostazaLabs\'; ' +
         'Set-ItemProperty -Path $reg -Name DisplayVersion -Value \'1.0.0\'; ' +
         'Set-ItemProperty -Path $reg -Name DisplayIcon -Value ($env:INSTALL_DIR + \'\\arttrack.ico\'); ' +
@@ -2971,19 +2983,19 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
         'Set-ItemProperty -Path $reg -Name NoModify -Type DWord -Value 1; ' +
         'Set-ItemProperty -Path $reg -Name NoRepair -Type DWord -Value 1"\r\n' +
         'echo.\r\n' +
-        'echo Mostaza ArtTracks instalado en el Menu de Inicio de Windows.\r\n' +
+        'echo MartTracks Escritorio instalado en el Menu de Inicio de Windows.\r\n' +
         'set "ADD_DESKTOP=N"\r\n' +
         'set /p "ADD_DESKTOP=Quieres crear tambien un acceso directo opcional en el Escritorio? [S/N] (Enter=No): "\r\n' +
         'if /i "%ADD_DESKTOP%"=="S" (\r\n' +
         '  powershell -NoProfile -ExecutionPolicy Bypass -Command "' +
         '$desktop = [Environment]::GetFolderPath(\'Desktop\'); ' +
         '$ws = New-Object -ComObject WScript.Shell; ' +
-        '$sc = $ws.CreateShortcut((Join-Path $desktop \'Mostaza ArtTracks.lnk\')); ' +
+        '$sc = $ws.CreateShortcut((Join-Path $desktop \'MartTracks Escritorio.lnk\')); ' +
         '$sc.TargetPath = \'wscript.exe\'; ' +
-        '$sc.Arguments = [char]34 + $env:INSTALL_DIR + \'\\Mostaza ArtTracks.vbs\' + [char]34; ' +
+        '$sc.Arguments = [char]34 + $env:INSTALL_DIR + \'\\MartTracks Escritorio.vbs\' + [char]34; ' +
         '$sc.WorkingDirectory = $env:INSTALL_DIR; ' +
         '$sc.IconLocation = $env:INSTALL_DIR + \'\\arttrack.ico,0\'; ' +
-        '$sc.Description = \'Mostaza ArtTracks\'; ' +
+        '$sc.Description = \'MartTracks Escritorio\'; ' +
         '$sc.Save()"\r\n' +
         '  echo Acceso directo opcional creado en el Escritorio.\r\n' +
         ')\r\n' +
@@ -2993,19 +3005,19 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
         '  powershell -NoProfile -ExecutionPolicy Bypass -Command "' +
         '$startup = [Environment]::GetFolderPath(\'Startup\'); ' +
         '$ws = New-Object -ComObject WScript.Shell; ' +
-        '$sc = $ws.CreateShortcut((Join-Path $startup \'Mostaza ArtTracks.lnk\')); ' +
+        '$sc = $ws.CreateShortcut((Join-Path $startup \'MartTracks Escritorio.lnk\')); ' +
         '$sc.TargetPath = \'wscript.exe\'; ' +
-        '$sc.Arguments = [char]34 + $env:INSTALL_DIR + \'\\Mostaza ArtTracks.vbs\' + [char]34 + \' --tray\'; ' +
+        '$sc.Arguments = [char]34 + $env:INSTALL_DIR + \'\\MartTracks Escritorio.vbs\' + [char]34 + \' --tray\'; ' +
         '$sc.WorkingDirectory = $env:INSTALL_DIR; ' +
         '$sc.IconLocation = $env:INSTALL_DIR + \'\\arttrack.ico,0\'; ' +
         '$sc.Save()"\r\n' +
         '  echo Inicio automatico en bandeja activado.\r\n' +
         ')\r\n' +
         'echo.\r\n' +
-        'echo Abriendo Mostaza ArtTracks (ventana propia + icono en barra inferior)...\r\n' +
-        'start "" wscript.exe "%INSTALL_DIR%\\Mostaza ArtTracks.vbs"\r\n' +
+        'echo Abriendo MartTracks Escritorio (ventana propia + icono en barra inferior)...\r\n' +
+        'start "" wscript.exe "%INSTALL_DIR%\\MartTracks Escritorio.vbs"\r\n' +
         'echo.\r\n' +
-        'echo Instalacion completada. Ya puedes buscar "Mostaza ArtTracks" en el Menu de Inicio.\r\n' +
+        'echo Instalacion completada. Ya puedes buscar "MartTracks Escritorio" en el Menu de Inicio.\r\n' +
         'pause\r\n',
     },
     {
@@ -3013,22 +3025,27 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
       content:
         '@echo off\r\n' +
         'setlocal\r\n' +
-        'echo Cerrando Mostaza ArtTracks...\r\n' +
+        'echo Cerrando MartTracks Escritorio...\r\n' +
         'powershell -NoProfile -Command "try { Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/api/shutdown | Out-Null } catch {}"\r\n' +
+        'taskkill /f /im electron.exe /fi "WINDOWTITLE eq MartTracks Escritorio*" >nul 2>nul\r\n' +
         'taskkill /f /im electron.exe /fi "WINDOWTITLE eq Mostaza ArtTracks*" >nul 2>nul\r\n' +
         'powershell -NoProfile -ExecutionPolicy Bypass -Command "' +
         '$paths = @(' +
+        '(Join-Path ([Environment]::GetFolderPath(\'Programs\')) \'MartTracks Escritorio.lnk\'),' +
+        '(Join-Path ([Environment]::GetFolderPath(\'Desktop\')) \'MartTracks Escritorio.lnk\'),' +
+        '(Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'MartTracks Escritorio.lnk\'),' +
         '(Join-Path ([Environment]::GetFolderPath(\'Programs\')) \'Mostaza ArtTracks.lnk\'),' +
         '(Join-Path ([Environment]::GetFolderPath(\'Desktop\')) \'Mostaza ArtTracks.lnk\'),' +
         '(Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'Mostaza ArtTracks.lnk\'),' +
         '(Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'Mostaza ArtTracks Servidor.lnk\')' +
         '); foreach ($p in $paths) { if (Test-Path $p) { Remove-Item $p -Force } }; ' +
+        'Remove-Item -Path \'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MartTracksEscritorio\' -Recurse -Force -ErrorAction SilentlyContinue; ' +
         'Remove-Item -Path \'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MostazaArtTracks\' -Recurse -Force -ErrorAction SilentlyContinue"\r\n' +
-        'set "INSTALL_DIR=%LOCALAPPDATA%\\Programs\\MostazaArtTracks"\r\n' +
+        'set "INSTALL_DIR=%LOCALAPPDATA%\\Programs\\MartTracksEscritorio"\r\n' +
         'if exist "%INSTALL_DIR%" (\r\n' +
         '  start "" /b cmd /c "timeout /t 2 /nobreak >nul & rmdir /s /q ""%INSTALL_DIR%"""\r\n' +
         ')\r\n' +
-        'echo Mostaza ArtTracks desinstalado correctamente.\r\n' +
+        'echo MartTracks Escritorio desinstalado correctamente.\r\n' +
         'pause\r\n',
     },
     {
@@ -3038,19 +3055,19 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
         'setlocal\r\n' +
         'set "APP_DIR=%~dp0"\r\n' +
         'if "%APP_DIR:~-1%"=="\\" set "APP_DIR=%APP_DIR:~0,-1%"\r\n' +
-        'if exist "%LOCALAPPDATA%\\Programs\\MostazaArtTracks\\Mostaza ArtTracks.vbs" set "APP_DIR=%LOCALAPPDATA%\\Programs\\MostazaArtTracks"\r\n' +
+        'if exist "%LOCALAPPDATA%\\Programs\\MartTracksEscritorio\\MartTracks Escritorio.vbs" set "APP_DIR=%LOCALAPPDATA%\\Programs\\MartTracksEscritorio"\r\n' +
         'powershell -NoProfile -ExecutionPolicy Bypass -Command "' +
         '$desktop = [Environment]::GetFolderPath(\'Desktop\'); ' +
         '$ws = New-Object -ComObject WScript.Shell; ' +
-        '$sc = $ws.CreateShortcut((Join-Path $desktop \'Mostaza ArtTracks.lnk\')); ' +
+        '$sc = $ws.CreateShortcut((Join-Path $desktop \'MartTracks Escritorio.lnk\')); ' +
         '$sc.TargetPath = \'wscript.exe\'; ' +
-        '$sc.Arguments = [char]34 + $env:APP_DIR + \'\\Mostaza ArtTracks.vbs\' + [char]34; ' +
+        '$sc.Arguments = [char]34 + $env:APP_DIR + \'\\MartTracks Escritorio.vbs\' + [char]34; ' +
         '$sc.WorkingDirectory = $env:APP_DIR; ' +
         '$sc.IconLocation = $env:APP_DIR + \'\\arttrack.ico,0\'; ' +
-        '$sc.Description = \'Abrir Mostaza ArtTracks\'; ' +
+        '$sc.Description = \'Abrir MartTracks Escritorio\'; ' +
         '$sc.Save()"\r\n' +
         'echo.\r\n' +
-        'echo Acceso directo opcional "Mostaza ArtTracks" creado en tu Escritorio.\r\n' +
+        'echo Acceso directo opcional "MartTracks Escritorio" creado en tu Escritorio.\r\n' +
         'echo.\r\n' +
         'pause\r\n',
     },
@@ -3061,32 +3078,32 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
         'setlocal\r\n' +
         'set "APP_DIR=%~dp0"\r\n' +
         'if "%APP_DIR:~-1%"=="\\" set "APP_DIR=%APP_DIR:~0,-1%"\r\n' +
-        'if exist "%LOCALAPPDATA%\\Programs\\MostazaArtTracks\\Mostaza ArtTracks.vbs" set "APP_DIR=%LOCALAPPDATA%\\Programs\\MostazaArtTracks"\r\n' +
+        'if exist "%LOCALAPPDATA%\\Programs\\MartTracksEscritorio\\MartTracks Escritorio.vbs" set "APP_DIR=%LOCALAPPDATA%\\Programs\\MartTracksEscritorio"\r\n' +
         'powershell -NoProfile -ExecutionPolicy Bypass -Command "' +
         '$startup = [Environment]::GetFolderPath(\'Startup\'); ' +
         '$ws = New-Object -ComObject WScript.Shell; ' +
-        '$sc = $ws.CreateShortcut((Join-Path $startup \'Mostaza ArtTracks.lnk\')); ' +
+        '$sc = $ws.CreateShortcut((Join-Path $startup \'MartTracks Escritorio.lnk\')); ' +
         '$sc.TargetPath = \'wscript.exe\'; ' +
-        '$sc.Arguments = [char]34 + $env:APP_DIR + \'\\Mostaza ArtTracks.vbs\' + [char]34 + \' --tray\'; ' +
+        '$sc.Arguments = [char]34 + $env:APP_DIR + \'\\MartTracks Escritorio.vbs\' + [char]34 + \' --tray\'; ' +
         '$sc.WorkingDirectory = $env:APP_DIR; ' +
         '$sc.IconLocation = $env:APP_DIR + \'\\arttrack.ico,0\'; ' +
         '$sc.Save()"\r\n' +
         'echo.\r\n' +
-        'echo Mostaza ArtTracks configurado para arrancar en la barra inferior (bandeja) al encender Windows.\r\n' +
+        'echo MartTracks Escritorio configurado para arrancar en la barra inferior (bandeja) al encender Windows.\r\n' +
         'pause\r\n',
     },
     {
-      name: 'Detener-Mostaza-ArtTracks.bat',
+      name: 'Detener-MartTracks-Escritorio.bat',
       content:
         '@echo off\r\n' +
-        'powershell -NoProfile -Command "try { Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/api/shutdown | Out-Null; Write-Host \'Mostaza ArtTracks detenido correctamente.\' } catch { Write-Host \'El servidor no estaba ejecutandose.\' }"\r\n' +
-        'taskkill /f /im electron.exe /fi "WINDOWTITLE eq Mostaza ArtTracks*" >nul 2>nul\r\n' +
+        'powershell -NoProfile -Command "try { Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/api/shutdown | Out-Null; Write-Host \'MartTracks Escritorio detenido correctamente.\' } catch { Write-Host \'El servidor no estaba ejecutandose.\' }"\r\n' +
+        'taskkill /f /im electron.exe /fi "WINDOWTITLE eq MartTracks Escritorio*" >nul 2>nul\r\n' +
         'pause\r\n',
     },
     {
       name: '.env.example',
       content:
-        '# Configuración opcional de Mostaza ArtTracks (MostazaLabs)\n' +
+        '# Configuración opcional de MartTracks Escritorio (MostazaLabs)\n' +
         'PORT=3000\n' +
         'HOST=0.0.0.0\n' +
         '# Túnel público automático sin cuenta ni apps externas (pon false si solo lo quieres en local):\n' +
@@ -3103,10 +3120,10 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
         '@echo off\r\n' +
         'cd /d "%~dp0"\r\n' +
         'if exist "node_modules\\electron\\dist\\electron.exe" (\r\n' +
-        '  start "" wscript.exe "%~dp0Mostaza ArtTracks.vbs"\r\n' +
+        '  start "" wscript.exe "%~dp0MartTracks Escritorio.vbs"\r\n' +
         '  exit /b 0\r\n' +
         ')\r\n' +
-        'echo Iniciando Mostaza ArtTracks en modo servidor (ejecuta Instalar-Windows.bat para la app de escritorio)...\r\n' +
+        'echo Iniciando MartTracks Escritorio en modo servidor (ejecuta Instalar-Windows.bat para la app de escritorio)...\r\n' +
         'where node >nul 2>nul\r\n' +
         'if errorlevel 1 (\r\n' +
         '  echo Necesitas Node.js 18 o superior: https://nodejs.org\r\n' +
@@ -3137,15 +3154,15 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
     },
     {
       name: 'LEEME.txt',
-      content: `MOSTAZA ARTTRACKS (MostazaLabs) · APP DE ESCRITORIO INDEPENDIENTE + CLOUDFLARE QUICK TUNNEL
-===========================================================================================
+      content: `MARTTRACKS ESCRITORIO (MostazaLabs) · APP DE ESCRITORIO INDEPENDIENTE + CLOUDFLARE QUICK TUNNEL
+==============================================================================================
 
 Requisito único de instalación: Node.js 18 o superior (https://nodejs.org).
 
 1. INSTALACIÓN EN WINDOWS (MENÚ DE INICIO + BANDEJA DEL SISTEMA):
    - Descomprime esta carpeta y haz doble clic en "Instalar-Windows.bat".
    - Se instalará en tu perfil como programa independiente (con su propio motor Chromium,
-     sin usar Edge ni Chrome) y aparecerá en el Menú de Inicio como "Mostaza ArtTracks"
+     sin usar Edge ni Chrome) y aparecerá en el Menú de Inicio como "MartTracks Escritorio"
      y en Configuración -> Aplicaciones instaladas.
    - Durante la instalación te preguntará de forma opcional si quieres crear también un
      acceso directo en el Escritorio y si deseas que arranque en la barra inferior al
@@ -3157,7 +3174,7 @@ Requisito único de instalación: Node.js 18 o superior (https://nodejs.org).
 
 2. NAVEGADOR INTERNO PROPIO:
    - Todos los enlaces (como YouTube Music) y búsquedas web desde la barra superior se abren
-     en pestañas dentro de la propia ventana de Mostaza ArtTracks, sin abrir Chrome ni Edge.
+     en pestañas dentro de la propia ventana de MartTracks Escritorio, sin abrir Chrome ni Edge.
 
 3. EJECUCIÓN EN MAC Y LINUX:
    - Abre una terminal en esta carpeta y ejecuta: ./iniciar-mac-linux.sh
@@ -3187,7 +3204,7 @@ export async function downloadLocalWebAppZip(): Promise<void> {
   const url = URL.createObjectURL(content);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'mostaza-arttracks-local.zip';
+  link.download = 'marttracks-escritorio.zip';
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

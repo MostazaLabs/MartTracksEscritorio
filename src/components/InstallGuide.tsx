@@ -16,7 +16,7 @@ export function InstallGuide({
           App de Escritorio independiente (Menú de Inicio, bandeja y Quick Tunnel)
         </h2>
         <p className="text-sm text-[#9CA3AF]">
-          Instala Mostaza ArtTracks como programa independiente con navegador interno propio (sin usar
+          Instala MartTracks Escritorio como programa independiente con navegador interno propio (sin usar
           Chrome ni Edge), icono en la barra inferior del escritorio y enlace público Cloudflare Quick
           Tunnel.
         </p>
@@ -70,8 +70,8 @@ export function InstallGuide({
             Al subir cambios a GitHub, el workflow de{' '}
             <span className="font-mono text-[#D1D5DB]">Actions</span> verifica el código y empaqueta
             automáticamente{' '}
-            <span className="font-mono text-[#D1D5DB]">Mostaza-ArtTracks-PC.zip</span> y{' '}
-            <span className="font-mono text-[#D1D5DB]">Mostaza-ArtTracks-Mac-Linux.tar.gz</span>{' '}
+            <span className="font-mono text-[#D1D5DB]">MartTracks-Escritorio-PC.zip</span> y{' '}
+            <span className="font-mono text-[#D1D5DB]">MartTracks-Escritorio-Mac-Linux.tar.gz</span>{' '}
             (descargables en Actions y Releases).
           </p>
         </div>
