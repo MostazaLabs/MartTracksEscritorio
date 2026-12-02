@@ -13,11 +13,12 @@ export function InstallGuide({
     <section id="instalacion" className="space-y-6 pb-8">
       <div className="space-y-1.5 max-w-2xl">
         <h2 className="font-display text-2xl font-semibold tracking-tight text-[#F3F4F6]">
-          Ejecución local en PC (Windows, macOS y Linux) y acceso por Tailscale
+          App de Escritorio independiente (Menú de Inicio, bandeja y Quick Tunnel)
         </h2>
         <p className="text-sm text-[#9CA3AF]">
-          Ejecuta Mostaza ArtTracks directamente en tu ordenador con icono de Escritorio, accede
-          desde tu móvil por Tailscale o descarga el paquete listo para PC desde GitHub Actions y Releases.
+          Instala Mostaza ArtTracks como programa independiente con navegador interno propio (sin usar
+          Chrome ni Edge), icono en la barra inferior del escritorio y enlace público Cloudflare Quick
+          Tunnel.
         </p>
       </div>
 
@@ -26,13 +27,13 @@ export function InstallGuide({
           <div className="space-y-2">
             <p className="font-mono text-xs font-semibold text-[#E5482B]">01.</p>
             <h3 className="font-display text-base font-semibold text-[#F3F4F6]">
-              WebApp Local para PC
+              Instalador para PC
             </h3>
             <p className="text-xs leading-relaxed text-[#9CA3AF]">
-              Descarga el paquete <span className="font-mono text-[#D1D5DB]">.zip</span> y extráelo
-              en una carpeta fija. Funciona en Windows, macOS y Linux solo con{' '}
-              <span className="font-mono text-[#D1D5DB]">Node.js 18+</span> (sin{' '}
-              <span className="font-mono text-[#D1D5DB]">npm install</span>).
+              Descarga el paquete <span className="font-mono text-[#D1D5DB]">.zip</span>, extráelo y
+              ejecuta <span className="font-mono text-[#D1D5DB]">Instalar-Windows.bat</span> (o{' '}
+              <span className="font-mono text-[#D1D5DB]">./iniciar-mac-linux.sh</span> en Mac/Linux).
+              Solo requiere <span className="font-mono text-[#D1D5DB]">Node.js 18+</span>.
             </p>
           </div>
           <button
@@ -49,15 +50,14 @@ export function InstallGuide({
         <div className="rounded-xl border border-white/10 bg-[#12151B] p-5 space-y-2">
           <p className="font-mono text-xs font-semibold text-[#E5482B]">02.</p>
           <h3 className="font-display text-base font-semibold text-[#F3F4F6]">
-            Icono en Escritorio y Tailscale
+            Navegador interno y bandeja del sistema
           </h3>
           <p className="text-xs leading-relaxed text-[#9CA3AF]">
-            En Windows ejecuta una vez{' '}
-            <span className="font-mono text-[#D1D5DB]">Crear-Acceso-Directo-Escritorio.bat</span>{' '}
-            para crear el icono <span className="text-[#D1D5DB] font-medium">Mostaza ArtTracks</span>.
-            Escucha en <span className="font-mono text-[#D1D5DB]">0.0.0.0:3000</span> para abrir{' '}
-            <span className="font-mono text-[#D1D5DB]">http://MostazaArtTracks:3000</span> por Tailscale
-            (tope seguro de 6 usuarios y 3 curaciones en paralelo).
+            Aparece en el <span className="text-[#D1D5DB] font-medium">Menú de Inicio</span> (con
+            acceso directo en Escritorio opcional), abre enlaces y búsquedas en su{' '}
+            <span className="text-[#D1D5DB] font-medium">propia ventana</span> y permanece activo en la{' '}
+            <span className="text-[#D1D5DB] font-medium">barra inferior</span> junto al reloj para
+            abrir o cerrar cuando quieras.
           </p>
         </div>
 

@@ -52,7 +52,7 @@ jobs:
           name: Mostaza ArtTracks PC (Windows, macOS y Linux)
           body: |
             Descarga directa de **Mostaza ArtTracks** para PC (Windows, macOS y Linux) verificada y empaquetada automáticamente por GitHub Actions.
-            Incluye acceso directo en Escritorio para Windows (`Crear-Acceso-Directo-Escritorio.bat`), script para macOS/Linux (`iniciar-mac-linux.sh`) y acceso móvil por Tailscale (`http://MostazaArtTracks:3000`).
+            Incluye instalador para Windows (`Instalar-Windows.bat`) en el Menú de Inicio (acceso directo en Escritorio opcional), ventana independiente con navegador interno, icono activo en la bandeja del sistema, script para macOS/Linux (`iniciar-mac-linux.sh`) y túnel público automático con Cloudflare Quick Tunnel.
             MostazaLabs: División comercial de la Asociación Pirata Ibérica.
           files: |
             Mostaza-ArtTracks-PC.zip

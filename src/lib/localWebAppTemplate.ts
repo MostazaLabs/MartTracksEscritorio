@@ -105,6 +105,131 @@ function buildArtTrackIco(): Uint8Array {
   return buf;
 }
 
+function buildArtTrackPng(): Uint8Array {
+  const size = 32;
+  const rawRowBytes = 1 + size * 4;
+  const raw = new Uint8Array(size * rawRowBytes);
+  const cx = (size - 1) / 2;
+  const cy = (size - 1) / 2;
+
+  for (let y = 0; y < size; y++) {
+    const rowStart = y * rawRowBytes;
+    raw[rowStart] = 0; // PNG filter type 0
+    for (let x = 0; x < size; x++) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const ax = Math.max(Math.abs(dx) - 10.5, 0);
+      const ay = Math.max(Math.abs(dy) - 10.5, 0);
+      const cornerDist = Math.sqrt(ax * ax + ay * ay);
+
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      if (cornerDist <= 4.5) {
+        a = cornerDist > 3.6 ? Math.round(255 * Math.max(0, (4.5 - cornerDist) / 0.9)) : 255;
+        r = 11;
+        g = 13;
+        b = 16;
+        if (dist <= 11.8) {
+          const groove = Math.sin(dist * 2.4) > 0.35 ? 6 : 0;
+          r = 24 + groove;
+          g = 28 + groove;
+          b = 36 + groove;
+        }
+        if (dist <= 5.4 && dist > 1.7) {
+          r = 229;
+          g = 72;
+          b = 43;
+        }
+        if (dist <= 1.7) {
+          r = 243;
+          g = 244;
+          b = 246;
+        }
+      }
+      const p = rowStart + 1 + x * 4;
+      raw[p] = r;
+      raw[p + 1] = g;
+      raw[p + 2] = b;
+      raw[p + 3] = a;
+    }
+  }
+
+  // Adler-32
+  let s1 = 1;
+  let s2 = 0;
+  for (let i = 0; i < raw.length; i++) {
+    s1 = (s1 + raw[i]) % 65521;
+    s2 = (s2 + s1) % 65521;
+  }
+  const adler = ((s2 << 16) | s1) >>> 0;
+
+  // Uncompressed zlib deflate block
+  const zlibLen = 2 + 5 + raw.length + 4;
+  const zlib = new Uint8Array(zlibLen);
+  zlib[0] = 0x78;
+  zlib[1] = 0x01;
+  zlib[2] = 0x01; // BFINAL=1, BTYPE=00
+  zlib[3] = raw.length & 0xff;
+  zlib[4] = (raw.length >> 8) & 0xff;
+  zlib[5] = (~raw.length) & 0xff;
+  zlib[6] = ((~raw.length) >> 8) & 0xff;
+  zlib.set(raw, 7);
+  const aOff = 7 + raw.length;
+  zlib[aOff] = (adler >>> 24) & 0xff;
+  zlib[aOff + 1] = (adler >>> 16) & 0xff;
+  zlib[aOff + 2] = (adler >>> 8) & 0xff;
+  zlib[aOff + 3] = adler & 0xff;
+
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (bytes: Uint8Array) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) {
+      c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  };
+
+  const makeChunk = (type: string, data: Uint8Array) => {
+    const out = new Uint8Array(12 + data.length);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, data.length, false);
+    for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(data, 8);
+    dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)), false);
+    return out;
+  };
+
+  const ihdr = new Uint8Array(13);
+  const ihdrView = new DataView(ihdr.buffer);
+  ihdrView.setUint32(0, size, false);
+  ihdrView.setUint32(4, size, false);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+
+  const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const c1 = makeChunk('IHDR', ihdr);
+  const c2 = makeChunk('IDAT', zlib);
+  const c3 = makeChunk('IEND', new Uint8Array(0));
+
+  const png = new Uint8Array(sig.length + c1.length + c2.length + c3.length);
+  let off = 0;
+  for (const part of [sig, c1, c2, c3]) {
+    png.set(part, off);
+    off += part.length;
+  }
+  return png;
+}
+
 function buildLocalServerMjs(): string {
   return `import http from 'node:http';
 import fs from 'node:fs';
@@ -112,7 +237,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { exec } from 'node:child_process';
+import { exec, execFile, spawn } from 'node:child_process';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -142,7 +267,8 @@ loadEnvFile();
 
 const HOST = process.env.HOST || '0.0.0.0';
 const PORT = Number(process.env.PORT) || 3000;
-const TAILSCALE_ALIAS = (process.env.TAILSCALE_HOSTNAME || 'MostazaArtTracks').trim() || 'MostazaArtTracks';
+const AUTO_CLOUDFLARE_TUNNEL =
+  process.env.CLOUDFLARE_TUNNEL !== 'false' && !process.argv.includes('--no-tunnel');
 const HEADLESS = process.argv.includes('--headless');
 
 // Techo recomendado para equipo doméstico (Core 5 210H, 16 GB RAM, IP residencial):
@@ -188,13 +314,12 @@ function isTunnelOrProxy(req) {
     h['x-forwarded-host'] ||
     h['cf-connecting-ip'] ||
     h['forwarded'] ||
-    h['via'] ||
-    h['tailscale-user-login']
+    h['via']
   ) {
     return true;
   }
   const host = String(h.host || '').toLowerCase();
-  return host.includes('.ts.net') || host.includes('.trycloudflare.com');
+  return host.includes('.trycloudflare.com');
 }
 
 function isDirectLocalOwner(req) {
@@ -235,7 +360,7 @@ function checkVisitorAdmission(req, res) {
     return { allowed: true, sid: existingSid, isNewCookie: false };
   }
 
-  // Reserve owner access on localhost; enforce MAX_ACTIVE_USERS for remote/Tailscale visitors
+  // Reserve owner access on localhost; enforce MAX_ACTIVE_USERS for remote/tunnel visitors
   if (!isOwnerLocalhost && activeSessions.size >= MAX_ACTIVE_USERS) {
     return { allowed: false, sid: null, isNewCookie: false };
   }
@@ -267,35 +392,214 @@ async function runWithCurationSlot(taskFn) {
   }
 }
 
-function isTailscaleIpv4(ip) {
-  const parts = String(ip || '').split('.').map(Number);
-  return parts.length === 4 && parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127;
+// --- Cloudflare Quick Tunnel (cloudflared) Manager ---
+const tunnelState = {
+  enabled: AUTO_CLOUDFLARE_TUNNEL,
+  status: AUTO_CLOUDFLARE_TUNNEL ? 'starting' : 'stopped',
+  publicUrl: null,
+  error: null,
+  binarySource: null,
+};
+
+let tunnelProc = null;
+let tunnelStopRequested = false;
+let tunnelStartPromise = null;
+
+function execFileAsync(cmd, args) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { windowsHide: true }, (err, stdout, stderr) => {
+      if (err) reject(err);
+      else resolve({ stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+}
+
+function getCloudflaredReleaseInfo() {
+  const plat = process.platform;
+  const arch = process.arch;
+  const base = 'https://github.com/cloudflare/cloudflared/releases/latest/download/';
+  if (plat === 'win32') {
+    const file = arch === 'ia32' ? 'cloudflared-windows-386.exe' : 'cloudflared-windows-amd64.exe';
+    return { url: base + file, binName: 'cloudflared.exe', isTgz: false };
+  }
+  if (plat === 'darwin') {
+    const file = arch === 'arm64' ? 'cloudflared-darwin-arm64.tgz' : 'cloudflared-darwin-amd64.tgz';
+    return { url: base + file, binName: 'cloudflared', isTgz: true };
+  }
+  if (plat === 'linux') {
+    const file =
+      arch === 'arm64'
+        ? 'cloudflared-linux-arm64'
+        : arch === 'arm'
+        ? 'cloudflared-linux-arm'
+        : 'cloudflared-linux-amd64';
+    return { url: base + file, binName: 'cloudflared', isTgz: false };
+  }
+  return null;
+}
+
+async function ensureCloudflaredBinary() {
+  try {
+    await execFileAsync('cloudflared', ['--version']);
+    return { binPath: 'cloudflared', source: 'system' };
+  } catch {
+    // Not installed globally on PATH; check local bin/ directory
+  }
+
+  const info = getCloudflaredReleaseInfo();
+  if (!info) {
+    throw new Error('Plataforma no compatible con descarga automática de cloudflared (' + process.platform + ').');
+  }
+
+  const binDir = path.join(__dirname, 'bin');
+  const localBin = path.join(binDir, info.binName);
+  if (fs.existsSync(localBin)) {
+    if (process.platform !== 'win32') {
+      try { fs.chmodSync(localBin, 0o755); } catch {}
+    }
+    return { binPath: localBin, source: 'local' };
+  }
+
+  tunnelState.status = 'downloading';
+  tunnelState.error = null;
+  fs.mkdirSync(binDir, { recursive: true });
+
+  const res = await fetch(info.url, { redirect: 'follow', signal: AbortSignal.timeout(120000) });
+  if (!res.ok) {
+    throw new Error('No se pudo descargar cloudflared (HTTP ' + res.status + ').');
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+
+  if (info.isTgz) {
+    const tgzPath = path.join(binDir, 'cloudflared.tgz.tmp');
+    fs.writeFileSync(tgzPath, buf);
+    try {
+      await execFileAsync('tar', ['-xzf', tgzPath, '-C', binDir]);
+    } finally {
+      try { fs.unlinkSync(tgzPath); } catch {}
+    }
+    if (!fs.existsSync(localBin)) {
+      throw new Error('El paquete descargado de cloudflared no contiene el binario esperado.');
+    }
+  } else {
+    const tmpPath = localBin + '.tmp';
+    fs.writeFileSync(tmpPath, buf);
+    fs.renameSync(tmpPath, localBin);
+  }
+
+  if (process.platform !== 'win32') {
+    fs.chmodSync(localBin, 0o755);
+  }
+  return { binPath: localBin, source: 'local' };
+}
+
+function stopCloudflareTunnel() {
+  tunnelStopRequested = true;
+  if (tunnelProc) {
+    try { tunnelProc.kill(); } catch {}
+    tunnelProc = null;
+  }
+  tunnelState.status = 'stopped';
+  tunnelState.publicUrl = null;
+  tunnelState.error = null;
+}
+
+function startCloudflareTunnel() {
+  if (tunnelStartPromise) return tunnelStartPromise;
+
+  tunnelStartPromise = (async () => {
+    if (tunnelProc) {
+      tunnelStopRequested = true;
+      try { tunnelProc.kill(); } catch {}
+      tunnelProc = null;
+    }
+
+    tunnelStopRequested = false;
+    tunnelState.enabled = true;
+    tunnelState.status = 'starting';
+    tunnelState.publicUrl = null;
+    tunnelState.error = null;
+
+    try {
+      const { binPath, source } = await ensureCloudflaredBinary();
+      tunnelState.binarySource = source;
+      if (tunnelStopRequested) return;
+
+      tunnelState.status = 'starting';
+      const proc = spawn(
+        binPath,
+        ['tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:' + PORT],
+        { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
+      );
+      tunnelProc = proc;
+
+      const handleChunk = (chunk) => {
+        const text = String(chunk || '');
+        const match = text.match(/https:\\/\\/[a-z0-9-]+\\.trycloudflare\\.com/i);
+        if (match && !tunnelState.publicUrl) {
+          tunnelState.publicUrl = match[0];
+          tunnelState.status = 'ready';
+          tunnelState.error = null;
+          console.log('Acceso móvil/externo (Cloudflare Quick Tunnel): ' + match[0]);
+        }
+      };
+
+      proc.stdout?.on('data', handleChunk);
+      proc.stderr?.on('data', handleChunk);
+
+      proc.on('error', (err) => {
+        if (tunnelProc === proc) tunnelProc = null;
+        if (!tunnelStopRequested) {
+          tunnelState.status = 'error';
+          tunnelState.publicUrl = null;
+          tunnelState.error = err?.message || 'Error al iniciar cloudflared.';
+        }
+      });
+
+      proc.on('close', (code) => {
+        if (tunnelProc === proc) tunnelProc = null;
+        if (!tunnelStopRequested && tunnelState.status !== 'error') {
+          tunnelState.status = 'error';
+          tunnelState.publicUrl = null;
+          tunnelState.error = 'El túnel Cloudflare se cerró inesperadamente (código ' + (code ?? '?') + ').';
+        }
+      });
+    } catch (err) {
+      tunnelState.status = 'error';
+      tunnelState.publicUrl = null;
+      tunnelState.error = err?.message || 'No se pudo iniciar Cloudflare Quick Tunnel.';
+      console.warn('[Cloudflare Tunnel]', tunnelState.error);
+    } finally {
+      tunnelStartPromise = null;
+    }
+  })();
+
+  return tunnelStartPromise;
 }
 
 function getNetworkInfo() {
   const interfaces = os.networkInterfaces();
-  const tailscaleUrls = [];
   const lanUrls = [];
 
   for (const entries of Object.values(interfaces)) {
     for (const info of entries || []) {
       if (info.family !== 'IPv4' || info.internal) continue;
-      const url = 'http://' + info.address + ':' + PORT;
-      if (isTailscaleIpv4(info.address)) {
-        tailscaleUrls.push(url);
-      } else {
-        lanUrls.push(url);
-      }
+      lanUrls.push('http://' + info.address + ':' + PORT);
     }
   }
 
   return {
+    appName: 'Mostaza ArtTracks',
     port: PORT,
-    hostname: TAILSCALE_ALIAS,
-    tailscaleHostnameUrl: tailscaleUrls.length > 0 ? 'http://' + TAILSCALE_ALIAS + ':' + PORT : null,
-    tailscaleUrls,
     lanUrls,
     localUrl: 'http://localhost:' + PORT,
+    tunnel: {
+      enabled: tunnelState.enabled,
+      status: tunnelState.status,
+      publicUrl: tunnelState.publicUrl,
+      error: tunnelState.error,
+      binarySource: tunnelState.binarySource,
+    },
     activeUsers: activeSessions.size,
     maxActiveUsers: MAX_ACTIVE_USERS,
     maxParallelCurations: MAX_PARALLEL_CURATIONS,
@@ -901,7 +1205,32 @@ const server = http.createServer(async (req, res) => {
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true }));
+      stopCloudflareTunnel();
       setTimeout(() => process.exit(0), 120);
+      return;
+    }
+
+    if (req.method === 'POST' && urlObj.pathname === '/api/tunnel/restart') {
+      if (!isDirectLocalOwner(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Solo permitido desde este ordenador.' }));
+        return;
+      }
+      startCloudflareTunnel();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, tunnel: getNetworkInfo().tunnel }));
+      return;
+    }
+
+    if (req.method === 'POST' && urlObj.pathname === '/api/tunnel/stop') {
+      if (!isDirectLocalOwner(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Solo permitido desde este ordenador.' }));
+        return;
+      }
+      stopCloudflareTunnel();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, tunnel: getNetworkInfo().tunnel }));
       return;
     }
 
@@ -926,22 +1255,22 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && urlObj.pathname === '/api/network-info') {
       res.writeHead(200, { ...extraHeaders, 'Content-Type': 'application/json; charset=utf-8' });
       const netInfo = getNetworkInfo();
-      if (isTunnelOrProxy(req)) {
+      if (isTunnelOrProxy(req) || !isDirectLocalOwner(req)) {
         res.end(
           JSON.stringify({
+            appName: netInfo.appName,
             port: netInfo.port,
-            hostname: netInfo.hostname,
-            tailscaleHostnameUrl: null,
-            tailscaleUrls: [],
+            isOwner: false,
             lanUrls: [],
             localUrl: null,
+            tunnel: null,
             activeUsers: netInfo.activeUsers,
             maxActiveUsers: netInfo.maxActiveUsers,
             maxParallelCurations: netInfo.maxParallelCurations,
           })
         );
       } else {
-        res.end(JSON.stringify(netInfo));
+        res.end(JSON.stringify({ ...netInfo, isOwner: true }));
       }
       return;
     }
@@ -977,13 +1306,30 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
+process.on('SIGINT', () => {
+  stopCloudflareTunnel();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  stopCloudflareTunnel();
+  process.exit(0);
+});
+process.on('exit', () => {
+  if (tunnelProc) {
+    try { tunnelProc.kill(); } catch {}
+  }
+});
+
 server.listen(PORT, HOST, () => {
   const net = getNetworkInfo();
   console.log('\\nMostaza ArtTracks (MostazaLabs) ejecutándose en: ' + net.localUrl);
-  if (net.tailscaleUrls.length > 0) {
-    console.log('Acceso móvil por Tailscale: ' + (net.tailscaleHostnameUrl || net.tailscaleUrls[0]) + '  (' + net.tailscaleUrls[0] + ')');
+  if (net.lanUrls.length > 0) {
+    console.log('Red local Wi-Fi: ' + net.lanUrls[0]);
   }
   console.log('Límite de seguridad: máximo ' + MAX_ACTIVE_USERS + ' usuarios simultáneos · ' + MAX_PARALLEL_CURATIONS + ' curaciones en paralelo.');
+  if (AUTO_CLOUDFLARE_TUNNEL) {
+    startCloudflareTunnel();
+  }
   if (!HEADLESS) {
     const cmd = process.platform === 'win32' ? 'start "" "' + net.localUrl + '"' : process.platform === 'darwin' ? 'open "' + net.localUrl + '"' : 'xdg-open "' + net.localUrl + '"';
     exec(cmd, () => {});
@@ -1076,13 +1422,15 @@ function buildLocalIndexHtml(): string {
         padding-bottom: 16px; margin-bottom: 20px; border-bottom: 1px solid rgba(255,255,255,0.1);
       }
       .brand { font-weight: 700; font-size: 18px; letter-spacing: -0.01em; }
-      .tailscale-bar {
+      .tunnel-bar {
         display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
-        margin-bottom: 18px; padding: 10px 14px; border-radius: 10px;
+        margin-bottom: 18px; padding: 11px 14px; border-radius: 10px;
         background: #12151b; border: 1px solid rgba(255,255,255,0.1);
         font-size: 12.5px; color: #d1d5db;
       }
-      .tailscale-url { font-family: monospace; color: #f3f4f6; word-break: break-all; }
+      .tunnel-url { font-family: monospace; color: #f3f4f6; word-break: break-all; text-decoration: none; }
+      .tunnel-url:hover { text-decoration: underline; color: #ffffff; }
+      .tunnel-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
       .grid { display: grid; grid-template-columns: 360px 1fr; gap: 20px; align-items: start; }
       @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
       .card {
@@ -1160,12 +1508,19 @@ function buildLocalIndexHtml(): string {
         <span style="font-size:12px;color:#9ca3af;">MostazaLabs · Hasta 6 usuarios simultáneos</span>
       </header>
 
-      <div id="tailscaleBar" class="tailscale-bar hidden">
-        <div>
-          <span style="color:#9ca3af;">Acceso móvil por Tailscale: </span>
-          <span id="tailscaleUrl" class="tailscale-url"></span>
+      <div id="tunnelBar" class="tunnel-bar hidden">
+        <div style="display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;">
+          <div>
+            <span id="tunnelLabel" style="color:#9ca3af;">Cloudflare Quick Tunnel: </span>
+            <a id="tunnelUrl" class="tunnel-url" href="#" target="_blank" rel="noopener noreferrer"></a>
+          </div>
+          <div id="lanFallback" class="hidden" style="font-size:11.5px;color:#9ca3af;"></div>
         </div>
-        <button id="copyTsBtn" type="button" class="btn-sec">Copiar URL móvil</button>
+        <div class="tunnel-actions">
+          <button id="copyTunnelBtn" type="button" class="btn-sec hidden">Copiar URL pública</button>
+          <button id="restartTunnelBtn" type="button" class="btn-sec">Reiniciar túnel</button>
+          <button id="stopTunnelBtn" type="button" class="btn-sec hidden">Desactivar</button>
+        </div>
       </div>
 
       <div class="grid">
@@ -1236,28 +1591,112 @@ function buildLocalIndexHtml(): string {
       sessionStorage.setItem('arttrack_sid', sessionId);
       const apiHeaders = { 'Content-Type': 'application/json', 'x-arttrack-session': sessionId };
 
-      const tailscaleBar = document.getElementById('tailscaleBar');
-      const tailscaleUrlEl = document.getElementById('tailscaleUrl');
-      const copyTsBtn = document.getElementById('copyTsBtn');
+      const tunnelBar = document.getElementById('tunnelBar');
+      const tunnelLabel = document.getElementById('tunnelLabel');
+      const tunnelUrlEl = document.getElementById('tunnelUrl');
+      const lanFallbackEl = document.getElementById('lanFallback');
+      const copyTunnelBtn = document.getElementById('copyTunnelBtn');
+      const restartTunnelBtn = document.getElementById('restartTunnelBtn');
+      const stopTunnelBtn = document.getElementById('stopTunnelBtn');
 
-      fetch('/api/network-info', { headers: { 'x-arttrack-session': sessionId } })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((info) => {
-          if (!info) return;
-          const mobileUrl = info.tailscaleHostnameUrl || info.tailscaleUrls?.[0];
-          if (mobileUrl) {
-            tailscaleUrlEl.textContent = mobileUrl;
-            tailscaleBar.classList.remove('hidden');
-            copyTsBtn.onclick = async () => {
-              try {
-                await navigator.clipboard.writeText(mobileUrl);
-                copyTsBtn.textContent = 'Copiado';
-                setTimeout(() => { copyTsBtn.textContent = 'Copiar URL móvil'; }, 1800);
-              } catch {}
-            };
+      let tunnelPollTimer = null;
+
+      function applyNetworkInfo(info) {
+        if (!info || !info.isOwner || !info.tunnel) {
+          tunnelBar.classList.add('hidden');
+          if (tunnelPollTimer) { clearInterval(tunnelPollTimer); tunnelPollTimer = null; }
+          return;
+        }
+
+        tunnelBar.classList.remove('hidden');
+        const t = info.tunnel;
+        const lanUrl = info.lanUrls && info.lanUrls[0];
+        if (lanUrl) {
+          lanFallbackEl.textContent = 'Wi-Fi local (sin internet externo): ' + lanUrl;
+          lanFallbackEl.classList.remove('hidden');
+        } else {
+          lanFallbackEl.classList.add('hidden');
+        }
+
+        if (t.status === 'ready' && t.publicUrl) {
+          tunnelLabel.textContent = 'Acceso público móvil y PC (sin Tailscale): ';
+          tunnelUrlEl.textContent = t.publicUrl;
+          tunnelUrlEl.href = t.publicUrl;
+          tunnelUrlEl.style.pointerEvents = 'auto';
+          copyTunnelBtn.classList.remove('hidden');
+          stopTunnelBtn.classList.remove('hidden');
+          restartTunnelBtn.textContent = 'Nuevo enlace';
+          copyTunnelBtn.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(t.publicUrl);
+              copyTunnelBtn.textContent = 'Copiado';
+              setTimeout(() => { copyTunnelBtn.textContent = 'Copiar URL pública'; }, 1800);
+            } catch {}
+          };
+          if (tunnelPollTimer) { clearInterval(tunnelPollTimer); tunnelPollTimer = null; }
+        } else if (t.status === 'downloading' || t.status === 'starting') {
+          tunnelLabel.textContent = 'Cloudflare Quick Tunnel: ';
+          tunnelUrlEl.textContent = t.status === 'downloading'
+            ? 'Descargando cloudflared (solo la primera vez)...'
+            : 'Generando enlace HTTPS público automático...';
+          tunnelUrlEl.removeAttribute('href');
+          tunnelUrlEl.style.pointerEvents = 'none';
+          copyTunnelBtn.classList.add('hidden');
+          stopTunnelBtn.classList.remove('hidden');
+          restartTunnelBtn.textContent = 'Reiniciar túnel';
+          if (!tunnelPollTimer) {
+            tunnelPollTimer = setInterval(refreshNetworkInfo, 1800);
           }
-        })
-        .catch(() => {});
+        } else if (t.status === 'error') {
+          tunnelLabel.textContent = 'Cloudflare Quick Tunnel (error): ';
+          tunnelUrlEl.textContent = t.error || 'No se pudo conectar el túnel.';
+          tunnelUrlEl.removeAttribute('href');
+          tunnelUrlEl.style.pointerEvents = 'none';
+          copyTunnelBtn.classList.add('hidden');
+          stopTunnelBtn.classList.add('hidden');
+          restartTunnelBtn.textContent = 'Reintentar túnel';
+          if (tunnelPollTimer) { clearInterval(tunnelPollTimer); tunnelPollTimer = null; }
+        } else {
+          tunnelLabel.textContent = 'Acceso público desactivado: ';
+          tunnelUrlEl.textContent = 'Solo modo local en este equipo.';
+          tunnelUrlEl.removeAttribute('href');
+          tunnelUrlEl.style.pointerEvents = 'none';
+          copyTunnelBtn.classList.add('hidden');
+          stopTunnelBtn.classList.add('hidden');
+          restartTunnelBtn.textContent = 'Activar Quick Tunnel';
+          if (tunnelPollTimer) { clearInterval(tunnelPollTimer); tunnelPollTimer = null; }
+        }
+      }
+
+      async function refreshNetworkInfo() {
+        try {
+          const r = await fetch('/api/network-info', { headers: { 'x-arttrack-session': sessionId } });
+          if (r.ok) applyNetworkInfo(await r.json());
+        } catch {}
+      }
+
+      restartTunnelBtn.onclick = async () => {
+        restartTunnelBtn.disabled = true;
+        try {
+          await fetch('/api/tunnel/restart', { method: 'POST', headers: apiHeaders });
+          await refreshNetworkInfo();
+          if (!tunnelPollTimer) tunnelPollTimer = setInterval(refreshNetworkInfo, 1800);
+        } finally {
+          restartTunnelBtn.disabled = false;
+        }
+      };
+
+      stopTunnelBtn.onclick = async () => {
+        stopTunnelBtn.disabled = true;
+        try {
+          await fetch('/api/tunnel/stop', { method: 'POST', headers: apiHeaders });
+          await refreshNetworkInfo();
+        } finally {
+          stopTunnelBtn.disabled = false;
+        }
+      };
+
+      refreshNetworkInfo();
 
       const artistInput = document.getElementById('artistInput');
       const suggestions = document.getElementById('suggestions');
@@ -1497,6 +1936,741 @@ function buildLocalIndexHtml(): string {
 `;
 }
 
+function buildLocalPackageJson(): string {
+  return JSON.stringify(
+    {
+      name: 'mostaza-arttracks-desktop',
+      version: '1.0.0',
+      private: true,
+      description: 'Mostaza ArtTracks — Ventana propia con navegador interno y Cloudflare Quick Tunnel',
+      main: 'desktop/main.cjs',
+      scripts: {
+        start: 'electron desktop/main.cjs',
+        tray: 'electron desktop/main.cjs --tray',
+        server: 'node server.mjs',
+      },
+      dependencies: {
+        electron: '^35.0.0',
+      },
+    },
+    null,
+    2
+  ) + '\n';
+}
+
+function buildDesktopPreloadCjs(): string {
+  return `const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('mostazaDesktop', {
+  getState: () => ipcRenderer.invoke('tabs:get-state'),
+  createTab: (url) => ipcRenderer.invoke('tabs:create', url),
+  switchTab: (id) => ipcRenderer.invoke('tabs:switch', id),
+  closeTab: (id) => ipcRenderer.invoke('tabs:close', id),
+  goBack: () => ipcRenderer.invoke('nav:back'),
+  goForward: () => ipcRenderer.invoke('nav:forward'),
+  reload: () => ipcRenderer.invoke('nav:reload'),
+  goHome: () => ipcRenderer.invoke('nav:home'),
+  navigate: (input) => ipcRenderer.invoke('nav:go', input),
+  openExternal: () => ipcRenderer.invoke('nav:open-external'),
+  hideToTray: () => ipcRenderer.invoke('app:hide-to-tray'),
+  quitApp: () => ipcRenderer.invoke('app:quit'),
+  onStateUpdated: (callback) => {
+    const handler = (_event, state) => callback(state);
+    ipcRenderer.on('tabs:state', handler);
+    return () => ipcRenderer.removeListener('tabs:state', handler);
+  },
+});
+`;
+}
+
+function buildDesktopMainCjs(): string {
+  return `const path = require('node:path');
+const fs = require('node:fs');
+const { spawn } = require('node:child_process');
+const {
+  app,
+  BrowserWindow,
+  WebContentsView,
+  Tray,
+  Menu,
+  ipcMain,
+  clipboard,
+  shell,
+  session,
+} = require('electron');
+
+const APP_ROOT = path.resolve(__dirname, '..');
+const PORT = Number(process.env.PORT) || 3000;
+const HOME_URL = 'http://127.0.0.1:' + PORT + '/';
+const TOP_BAR_HEIGHT = 86;
+const START_IN_TRAY = process.argv.includes('--tray') || process.argv.includes('--headless');
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+  process.exit(0);
+}
+
+let mainWindow = null;
+let tray = null;
+let serverChild = null;
+let serverOwnedByUs = false;
+let isQuitting = false;
+let latestPublicUrl = null;
+let networkPollTimer = null;
+
+const tabs = [];
+let nextTabId = 1;
+let activeTabId = null;
+
+function isAllowedWebUrl(rawUrl) {
+  return /^https?:\\/\\//i.test(String(rawUrl || '').trim());
+}
+
+function normalizeOmniboxInput(rawInput) {
+  const value = String(rawInput || '').trim();
+  if (!value) return null;
+  if (/^https?:\\/\\//i.test(value)) return value;
+  if (/^localhost(:\\d+)?(\\/.*)?$/i.test(value) || /^127\\.0\\.0\\.1(:\\d+)?(\\/.*)?$/i.test(value)) {
+    return 'http://' + value;
+  }
+  if (!/\\s/.test(value) && /^[a-z0-9-]+(\\.[a-z0-9-]+)+([/:?#].*)?$/i.test(value)) {
+    return 'https://' + value;
+  }
+  return 'https://www.google.com/search?q=' + encodeURIComponent(value);
+}
+
+async function isServerHealthy() {
+  try {
+    const res = await fetch('http://127.0.0.1:' + PORT + '/api/health', {
+      signal: AbortSignal.timeout(800),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureLocalServer() {
+  if (await isServerHealthy()) return;
+
+  const logFd = fs.openSync(path.join(APP_ROOT, 'arttrack.log'), 'a');
+  const child = spawn(process.execPath, [path.join(APP_ROOT, 'server.mjs'), '--headless'], {
+    cwd: APP_ROOT,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    windowsHide: true,
+    stdio: ['ignore', logFd, logFd],
+  });
+  serverChild = child;
+  serverOwnedByUs = true;
+
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 200));
+    if (await isServerHealthy()) return;
+  }
+}
+
+async function shutdownOwnedServer() {
+  if (!serverOwnedByUs) return;
+  serverOwnedByUs = false;
+  try {
+    await fetch('http://127.0.0.1:' + PORT + '/api/shutdown', {
+      method: 'POST',
+      signal: AbortSignal.timeout(1200),
+    });
+  } catch {}
+  if (serverChild) {
+    try { serverChild.kill(); } catch {}
+    serverChild = null;
+  }
+}
+
+function getActiveTab() {
+  return tabs.find((t) => t.id === activeTabId) || null;
+}
+
+function serializeState() {
+  const active = getActiveTab();
+  const navHist = active?.view?.webContents?.navigationHistory;
+  return {
+    activeTabId,
+    activeUrl: active?.isHome ? 'Mostaza ArtTracks (Local)' : (active?.url || ''),
+    canGoBack: Boolean(navHist ? navHist.canGoBack() : active?.view?.webContents?.canGoBack()),
+    canGoForward: Boolean(navHist ? navHist.canGoForward() : active?.view?.webContents?.canGoForward()),
+    isLoading: Boolean(active?.isLoading),
+    isHomeActive: Boolean(active?.isHome),
+    tabs: tabs.map((t) => ({
+      id: t.id,
+      title: t.title || 'Nueva pestaña',
+      url: t.url,
+      isHome: t.isHome,
+      isLoading: t.isLoading,
+    })),
+  };
+}
+
+function broadcastState() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('tabs:state', serializeState());
+  }
+}
+
+function layoutActiveView() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const active = getActiveTab();
+  if (!active) return;
+  const [w, h] = mainWindow.getContentSize();
+  active.view.setBounds({
+    x: 0,
+    y: TOP_BAR_HEIGHT,
+    width: Math.max(0, w),
+    height: Math.max(0, h - TOP_BAR_HEIGHT),
+  });
+}
+
+function switchTab(id) {
+  const next = tabs.find((t) => t.id === id);
+  if (!next || !mainWindow || mainWindow.isDestroyed()) return;
+
+  const prev = getActiveTab();
+  if (prev && prev.id !== next.id) {
+    try { mainWindow.contentView.removeChildView(prev.view); } catch {}
+  }
+
+  activeTabId = next.id;
+  try { mainWindow.contentView.addChildView(next.view); } catch {}
+  layoutActiveView();
+  broadcastState();
+}
+
+function createTab(initialUrl, isHome = false) {
+  const view = new WebContentsView({
+    webPreferences: {
+      partition: 'persist:mostaza',
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  const tab = {
+    id: nextTabId++,
+    title: isHome ? 'Mostaza ArtTracks' : 'Cargando...',
+    url: initialUrl,
+    isHome,
+    isLoading: true,
+    view,
+  };
+
+  view.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedWebUrl(url)) {
+      createTab(url, false);
+    }
+    return { action: 'deny' };
+  });
+
+  view.webContents.on('did-start-loading', () => {
+    tab.isLoading = true;
+    broadcastState();
+  });
+
+  view.webContents.on('did-stop-loading', () => {
+    tab.isLoading = false;
+    broadcastState();
+  });
+
+  view.webContents.on('did-navigate', (_e, url) => {
+    tab.url = url;
+    broadcastState();
+  });
+
+  view.webContents.on('did-navigate-in-page', (_e, url) => {
+    tab.url = url;
+    broadcastState();
+  });
+
+  view.webContents.on('page-title-updated', (_e, title) => {
+    if (tab.isHome) {
+      tab.title = 'Mostaza ArtTracks';
+    } else if (title && title.trim()) {
+      tab.title = title.trim();
+    }
+    broadcastState();
+  });
+
+  tabs.push(tab);
+  switchTab(tab.id);
+  view.webContents.loadURL(initialUrl).catch(() => {});
+  return tab;
+}
+
+function closeTab(id) {
+  const idx = tabs.findIndex((t) => t.id === id);
+  if (idx === -1) return;
+  const tab = tabs[idx];
+  if (tab.isHome) return;
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.contentView.removeChildView(tab.view); } catch {}
+  }
+  try { tab.view.webContents.close(); } catch {}
+  tabs.splice(idx, 1);
+
+  if (activeTabId === id) {
+    const fallback = tabs[Math.max(0, idx - 1)] || tabs[0];
+    if (fallback) switchTab(fallback.id);
+  } else {
+    broadcastState();
+  }
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  layoutActiveView();
+}
+
+function buildTrayMenu() {
+  const items = [
+    { label: 'Mostaza ArtTracks · Activo (:' + PORT + ')', enabled: false },
+    { type: 'separator' },
+    { label: 'Abrir Mostaza ArtTracks', click: () => showMainWindow() },
+    {
+      label: 'Nueva búsqueda en navegador interno',
+      click: () => {
+        showMainWindow();
+        createTab('https://www.google.com', false);
+      },
+    },
+  ];
+
+  if (latestPublicUrl) {
+    items.push({
+      label: 'Copiar enlace público (Cloudflare)',
+      click: () => clipboard.writeText(latestPublicUrl),
+    });
+  } else {
+    items.push({ label: 'Túnel público: preparando...', enabled: false });
+  }
+
+  items.push(
+    { type: 'separator' },
+    {
+      label: 'Cerrar Mostaza ArtTracks por completo',
+      click: async () => {
+        isQuitting = true;
+        await shutdownOwnedServer();
+        app.quit();
+      },
+    }
+  );
+
+  return Menu.buildFromTemplate(items);
+}
+
+async function refreshTunnelForTray() {
+  try {
+    const res = await fetch('http://127.0.0.1:' + PORT + '/api/network-info', {
+      signal: AbortSignal.timeout(1000),
+    });
+    if (!res.ok) return;
+    const info = await res.json();
+    const nextUrl = info?.tunnel?.status === 'ready' ? info.tunnel.publicUrl : null;
+    if (nextUrl !== latestPublicUrl) {
+      latestPublicUrl = nextUrl;
+      if (tray) {
+        tray.setContextMenu(buildTrayMenu());
+        tray.setToolTip(
+          latestPublicUrl
+            ? 'Mostaza ArtTracks · Activo (' + latestPublicUrl + ')'
+            : 'Mostaza ArtTracks · Activo (puerto ' + PORT + ')'
+        );
+      }
+    }
+  } catch {}
+}
+
+function setupTray() {
+  const iconFile = process.platform === 'win32' ? 'arttrack.ico' : 'arttrack.png';
+  const iconPath = path.join(APP_ROOT, iconFile);
+  tray = new Tray(iconPath);
+  tray.setToolTip('Mostaza ArtTracks · Activo (puerto ' + PORT + ')');
+  tray.setContextMenu(buildTrayMenu());
+  tray.on('click', () => showMainWindow());
+  tray.on('double-click', () => showMainWindow());
+
+  refreshTunnelForTray();
+  networkPollTimer = setInterval(refreshTunnelForTray, 4000);
+}
+
+function registerIpc() {
+  ipcMain.handle('tabs:get-state', () => serializeState());
+  ipcMain.handle('tabs:create', (_e, url) => {
+    const target = normalizeOmniboxInput(url) || 'https://www.google.com';
+    createTab(target, false);
+    return serializeState();
+  });
+  ipcMain.handle('tabs:switch', (_e, id) => {
+    switchTab(Number(id));
+    return serializeState();
+  });
+  ipcMain.handle('tabs:close', (_e, id) => {
+    closeTab(Number(id));
+    return serializeState();
+  });
+  ipcMain.handle('nav:back', () => {
+    const active = getActiveTab();
+    if (active?.view?.webContents?.navigationHistory?.canGoBack()) {
+      active.view.webContents.navigationHistory.goBack();
+    } else if (active?.view?.webContents?.canGoBack()) {
+      active.view.webContents.goBack();
+    }
+  });
+  ipcMain.handle('nav:forward', () => {
+    const active = getActiveTab();
+    if (active?.view?.webContents?.navigationHistory?.canGoForward()) {
+      active.view.webContents.navigationHistory.goForward();
+    } else if (active?.view?.webContents?.canGoForward()) {
+      active.view.webContents.goForward();
+    }
+  });
+  ipcMain.handle('nav:reload', () => {
+    const active = getActiveTab();
+    if (active) active.view.webContents.reload();
+  });
+  ipcMain.handle('nav:home', () => {
+    const home = tabs.find((t) => t.isHome);
+    if (home) {
+      switchTab(home.id);
+      if (home.url !== HOME_URL) home.view.webContents.loadURL(HOME_URL).catch(() => {});
+    }
+  });
+  ipcMain.handle('nav:go', (_e, input) => {
+    const target = normalizeOmniboxInput(input);
+    if (!target) return serializeState();
+    const active = getActiveTab();
+    if (!active || active.isHome) {
+      createTab(target, false);
+    } else {
+      active.view.webContents.loadURL(target).catch(() => {});
+    }
+    return serializeState();
+  });
+  ipcMain.handle('nav:open-external', () => {
+    const active = getActiveTab();
+    if (active && isAllowedWebUrl(active.url)) {
+      shell.openExternal(active.url).catch(() => {});
+    }
+  });
+  ipcMain.handle('app:hide-to-tray', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+  });
+  ipcMain.handle('app:quit', async () => {
+    isQuitting = true;
+    await shutdownOwnedServer();
+    app.quit();
+  });
+}
+
+app.on('second-instance', () => {
+  showMainWindow();
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
+  if (networkPollTimer) clearInterval(networkPollTimer);
+});
+
+app.on('window-all-closed', (e) => {
+  if (!isQuitting) e.preventDefault();
+});
+
+app.whenReady().then(async () => {
+  // Strip Electron token from UA so Google/YouTube Music treats the internal browser cleanly
+  const ses = session.fromPartition('persist:mostaza');
+  const cleanUa = ses.getUserAgent().replace(/\\sElectron\\/[^\\s]+/gi, '');
+  ses.setUserAgent(cleanUa);
+
+  await ensureLocalServer();
+
+  const iconFile = process.platform === 'win32' ? 'arttrack.ico' : 'arttrack.png';
+  mainWindow = new BrowserWindow({
+    width: 1240,
+    height: 820,
+    minWidth: 780,
+    minHeight: 540,
+    title: 'Mostaza ArtTracks',
+    icon: path.join(APP_ROOT, iconFile),
+    backgroundColor: '#0B0D10',
+    autoHideMenuBar: true,
+    show: !START_IN_TRAY,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      preload: path.join(__dirname, 'preload.cjs'),
+    },
+  });
+
+  mainWindow.on('close', (e) => {
+    if (!isQuitting) {
+      e.preventDefault();
+      mainWindow.hide();
+    }
+  });
+
+  mainWindow.on('resize', layoutActiveView);
+  mainWindow.on('maximize', layoutActiveView);
+  mainWindow.on('unmaximize', layoutActiveView);
+
+  registerIpc();
+  await mainWindow.loadFile(path.join(__dirname, 'shell.html'));
+  createTab(HOME_URL, true);
+  setupTray();
+});
+`;
+}
+
+function buildDesktopShellHtml(): string {
+  return `<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mostaza ArtTracks</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body {
+        height: 86px;
+        overflow: hidden;
+        background: #0b0d10;
+        color: #f3f4f6;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        user-select: none;
+      }
+      .tab-bar {
+        height: 38px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        background: #090b0e;
+        border-bottom: 1px solid rgba(255,255,255,0.08);
+      }
+      .tabs-scroll {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: 1;
+        min-width: 0;
+        overflow-x: auto;
+      }
+      .tabs-scroll::-webkit-scrollbar { height: 0; }
+      .tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        height: 28px;
+        max-width: 210px;
+        padding: 0 10px;
+        border-radius: 7px;
+        background: #141820;
+        border: 1px solid rgba(255,255,255,0.07);
+        color: #9ca3af;
+        font-size: 12px;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      .tab.active {
+        background: #1c222d;
+        border-color: rgba(229,72,43,0.55);
+        color: #f3f4f6;
+        font-weight: 600;
+      }
+      .tab-title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 150px;
+      }
+      .tab-close {
+        background: transparent;
+        border: none;
+        color: #9ca3af;
+        font-size: 14px;
+        line-height: 1;
+        cursor: pointer;
+        padding: 0 2px;
+      }
+      .tab-close:hover { color: #ffffff; }
+      .btn-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 30px;
+        min-width: 30px;
+        padding: 0 8px;
+        border-radius: 7px;
+        background: #141820;
+        border: 1px solid rgba(255,255,255,0.1);
+        color: #d1d5db;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .btn-icon:hover:not(:disabled) { background: #1e2430; color: #fff; }
+      .btn-icon:disabled { opacity: 0.38; cursor: default; }
+      .btn-home {
+        background: rgba(229,72,43,0.16);
+        border-color: rgba(229,72,43,0.45);
+        color: #fca5a5;
+        font-weight: 600;
+        font-size: 12px;
+      }
+      .nav-bar {
+        height: 48px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 10px;
+        background: #12151b;
+        border-bottom: 1px solid rgba(255,255,255,0.1);
+      }
+      .omnibox {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .omnibox input {
+        flex: 1;
+        height: 32px;
+        border-radius: 8px;
+        border: 1px solid rgba(255,255,255,0.12);
+        background: #0b0d10;
+        color: #f3f4f6;
+        padding: 0 12px;
+        font-size: 13px;
+        outline: none;
+      }
+      .omnibox input:focus { border-color: #e5482b; }
+      .btn-go {
+        height: 32px;
+        padding: 0 12px;
+        border-radius: 8px;
+        border: none;
+        background: #e5482b;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn-danger {
+        color: #fca5a5;
+        border-color: rgba(239,68,68,0.35);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="tab-bar">
+      <div id="tabsScroll" class="tabs-scroll"></div>
+      <button id="newTabBtn" class="btn-icon" title="Nueva búsqueda o pestaña interna">+</button>
+      <button id="trayBtn" class="btn-icon" title="Ocultar en la barra inferior (bandeja)">Ocultar</button>
+      <button id="quitBtn" class="btn-icon btn-danger" title="Cerrar Mostaza ArtTracks por completo">Salir</button>
+    </div>
+    <form id="navForm" class="nav-bar">
+      <button id="backBtn" type="button" class="btn-icon" title="Atrás">←</button>
+      <button id="fwdBtn" type="button" class="btn-icon" title="Adelante">→</button>
+      <button id="reloadBtn" type="button" class="btn-icon" title="Recargar">↻</button>
+      <button id="homeBtn" type="button" class="btn-icon btn-home" title="Volver a Mostaza ArtTracks">App</button>
+      <div class="omnibox">
+        <input id="urlInput" type="text" placeholder="Buscar en navegador interno o escribir una URL (ej. music.youtube.com)..." autocomplete="off" />
+        <button type="submit" class="btn-go">Buscar / Ir</button>
+      </div>
+      <button id="extBtn" type="button" class="btn-icon" title="Abrir esta pestaña en navegador externo (opcional)">↗</button>
+    </form>
+
+    <script>
+      const api = window.mostazaDesktop;
+      const tabsScroll = document.getElementById('tabsScroll');
+      const urlInput = document.getElementById('urlInput');
+      const backBtn = document.getElementById('backBtn');
+      const fwdBtn = document.getElementById('fwdBtn');
+      const reloadBtn = document.getElementById('reloadBtn');
+      const homeBtn = document.getElementById('homeBtn');
+      const newTabBtn = document.getElementById('newTabBtn');
+      const trayBtn = document.getElementById('trayBtn');
+      const quitBtn = document.getElementById('quitBtn');
+      const extBtn = document.getElementById('extBtn');
+
+      let inputFocused = false;
+      urlInput.addEventListener('focus', () => { inputFocused = true; urlInput.select(); });
+      urlInput.addEventListener('blur', () => { inputFocused = false; });
+
+      function renderState(state) {
+        if (!state) return;
+        backBtn.disabled = !state.canGoBack;
+        fwdBtn.disabled = !state.canGoForward;
+        reloadBtn.textContent = state.isLoading ? '×' : '↻';
+        extBtn.disabled = Boolean(state.isHomeActive);
+
+        if (!inputFocused) {
+          urlInput.value = state.isHomeActive ? '' : (state.activeUrl || '');
+        }
+
+        tabsScroll.innerHTML = '';
+        (state.tabs || []).forEach((t) => {
+          const el = document.createElement('div');
+          el.className = 'tab' + (t.id === state.activeTabId ? ' active' : '');
+          el.onclick = () => api.switchTab(t.id);
+
+          const span = document.createElement('span');
+          span.className = 'tab-title';
+          span.textContent = t.isHome ? '● Mostaza ArtTracks' : (t.title || 'Pestaña');
+          el.appendChild(span);
+
+          if (!t.isHome) {
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'tab-close';
+            closeBtn.textContent = '×';
+            closeBtn.onclick = (e) => {
+              e.stopPropagation();
+              api.closeTab(t.id);
+            };
+            el.appendChild(closeBtn);
+          }
+
+          tabsScroll.appendChild(el);
+        });
+      }
+
+      document.getElementById('navForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const q = urlInput.value.trim();
+        if (!q) return;
+        urlInput.blur();
+        api.navigate(q);
+      });
+
+      backBtn.onclick = () => api.goBack();
+      fwdBtn.onclick = () => api.goForward();
+      reloadBtn.onclick = () => api.reload();
+      homeBtn.onclick = () => api.goHome();
+      newTabBtn.onclick = () => api.createTab('https://www.google.com');
+      trayBtn.onclick = () => api.hideToTray();
+      quitBtn.onclick = () => api.quitApp();
+      extBtn.onclick = () => api.openExternal();
+
+      api.onStateUpdated(renderState);
+      api.getState().then(renderState);
+    </script>
+  </body>
+</html>
+`;
+}
+
 export interface LocalPackageFile {
   name: string;
   content: string | Uint8Array;
@@ -1505,10 +2679,15 @@ export interface LocalPackageFile {
 
 export function buildLocalWebAppFiles(): LocalPackageFile[] {
   return [
+    { name: 'package.json', content: buildLocalPackageJson() },
     { name: 'server.mjs', content: buildLocalServerMjs() },
     { name: 'launcher.mjs', content: buildLocalLauncherMjs() },
     { name: 'index.html', content: buildLocalIndexHtml() },
     { name: 'arttrack.ico', content: buildArtTrackIco() },
+    { name: 'arttrack.png', content: buildArtTrackPng() },
+    { name: 'desktop/main.cjs', content: buildDesktopMainCjs() },
+    { name: 'desktop/preload.cjs', content: buildDesktopPreloadCjs() },
+    { name: 'desktop/shell.html', content: buildDesktopShellHtml() },
     {
       name: 'Mostaza ArtTracks.vbs',
       content:
@@ -1516,29 +2695,149 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
         'dir = fso.GetParentFolderName(WScript.ScriptFullName)\r\n' +
         'Set shell = CreateObject("WScript.Shell")\r\n' +
         'shell.CurrentDirectory = dir\r\n' +
-        'isHeadless = False\r\n' +
+        'electronExe = dir & "\\node_modules\\electron\\dist\\electron.exe"\r\n' +
+        'isTray = False\r\n' +
         'If WScript.Arguments.Count > 0 Then\r\n' +
-        '  If WScript.Arguments(0) = "--headless" Then isHeadless = True\r\n' +
+        '  arg0 = WScript.Arguments(0)\r\n' +
+        '  If arg0 = "--tray" Or arg0 = "--headless" Then isTray = True\r\n' +
         'End If\r\n' +
-        'If isHeadless Then\r\n' +
+        'If fso.FileExists(electronExe) Then\r\n' +
+        '  If isTray Then\r\n' +
+        '    shell.Run """" & electronExe & """ """ & dir & "\\desktop\\main.cjs"" --tray", 0, False\r\n' +
+        '  Else\r\n' +
+        '    shell.Run """" & electronExe & """ """ & dir & "\\desktop\\main.cjs""", 0, False\r\n' +
+        '  End If\r\n' +
+        'ElseIf isTray Then\r\n' +
         '  shell.Run "node """ & dir & "\\server.mjs"" --headless", 0, False\r\n' +
         'Else\r\n' +
         '  shell.Run "node """ & dir & "\\launcher.mjs""", 0, False\r\n' +
         'End If\r\n',
     },
     {
+      name: 'Instalar-Windows.bat',
+      content:
+        '@echo off\r\n' +
+        'setlocal\r\n' +
+        'title Instalador de Mostaza ArtTracks\r\n' +
+        'where node >nul 2>nul\r\n' +
+        'if errorlevel 1 (\r\n' +
+        '  echo Necesitas Node.js 18 o superior para instalar Mostaza ArtTracks: https://nodejs.org\r\n' +
+        '  pause\r\n' +
+        '  exit /b 1\r\n' +
+        ')\r\n' +
+        'where npm >nul 2>nul\r\n' +
+        'if errorlevel 1 (\r\n' +
+        '  echo No se encontro npm en el sistema. Reinstala Node.js desde https://nodejs.org\r\n' +
+        '  pause\r\n' +
+        '  exit /b 1\r\n' +
+        ')\r\n' +
+        'set "SRC_DIR=%~dp0"\r\n' +
+        'if "%SRC_DIR:~-1%"=="\\" set "SRC_DIR=%SRC_DIR:~0,-1%"\r\n' +
+        'set "INSTALL_DIR=%LOCALAPPDATA%\\Programs\\MostazaArtTracks"\r\n' +
+        'echo.\r\n' +
+        'echo Instalando Mostaza ArtTracks en "%INSTALL_DIR%"...\r\n' +
+        'powershell -NoProfile -Command "try { Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/api/shutdown | Out-Null } catch {}"\r\n' +
+        'if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"\r\n' +
+        'if not exist "%INSTALL_DIR%\\desktop" mkdir "%INSTALL_DIR%\\desktop"\r\n' +
+        'robocopy "%SRC_DIR%" "%INSTALL_DIR%" /E /XD node_modules bin /XF .env arttrack.log >nul\r\n' +
+        'cd /d "%INSTALL_DIR%"\r\n' +
+        'echo.\r\n' +
+        'echo Descargando motor independiente (Electron con navegador interno, solo primera vez)...\r\n' +
+        'call npm install --no-audit --no-fund --omit=dev\r\n' +
+        'if errorlevel 1 (\r\n' +
+        '  echo Error instalando el entorno independiente. Revisa tu conexion e intentalo de nuevo.\r\n' +
+        '  pause\r\n' +
+        '  exit /b 1\r\n' +
+        ')\r\n' +
+        'powershell -NoProfile -ExecutionPolicy Bypass -Command "' +
+        '$startMenu = [Environment]::GetFolderPath(\'Programs\'); ' +
+        '$ws = New-Object -ComObject WScript.Shell; ' +
+        '$sc = $ws.CreateShortcut((Join-Path $startMenu \'Mostaza ArtTracks.lnk\')); ' +
+        '$sc.TargetPath = \'wscript.exe\'; ' +
+        '$sc.Arguments = [char]34 + $env:INSTALL_DIR + \'\\Mostaza ArtTracks.vbs\' + [char]34; ' +
+        '$sc.WorkingDirectory = $env:INSTALL_DIR; ' +
+        '$sc.IconLocation = $env:INSTALL_DIR + \'\\arttrack.ico,0\'; ' +
+        '$sc.Description = \'Mostaza ArtTracks\'; ' +
+        '$sc.Save(); ' +
+        '$reg = \'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MostazaArtTracks\'; ' +
+        'New-Item -Path $reg -Force | Out-Null; ' +
+        'Set-ItemProperty -Path $reg -Name DisplayName -Value \'Mostaza ArtTracks\'; ' +
+        'Set-ItemProperty -Path $reg -Name Publisher -Value \'MostazaLabs\'; ' +
+        'Set-ItemProperty -Path $reg -Name DisplayVersion -Value \'1.0.0\'; ' +
+        'Set-ItemProperty -Path $reg -Name DisplayIcon -Value ($env:INSTALL_DIR + \'\\arttrack.ico\'); ' +
+        'Set-ItemProperty -Path $reg -Name InstallLocation -Value $env:INSTALL_DIR; ' +
+        'Set-ItemProperty -Path $reg -Name UninstallString -Value (\'cmd /c ""\' + $env:INSTALL_DIR + \'\\Desinstalar-Windows.bat""\'); ' +
+        'Set-ItemProperty -Path $reg -Name NoModify -Type DWord -Value 1; ' +
+        'Set-ItemProperty -Path $reg -Name NoRepair -Type DWord -Value 1"\r\n' +
+        'echo.\r\n' +
+        'echo Mostaza ArtTracks instalado en el Menu de Inicio de Windows.\r\n' +
+        'set "ADD_DESKTOP=N"\r\n' +
+        'set /p "ADD_DESKTOP=Quieres crear tambien un acceso directo opcional en el Escritorio? [S/N] (Enter=No): "\r\n' +
+        'if /i "%ADD_DESKTOP%"=="S" (\r\n' +
+        '  powershell -NoProfile -ExecutionPolicy Bypass -Command "' +
+        '$desktop = [Environment]::GetFolderPath(\'Desktop\'); ' +
+        '$ws = New-Object -ComObject WScript.Shell; ' +
+        '$sc = $ws.CreateShortcut((Join-Path $desktop \'Mostaza ArtTracks.lnk\')); ' +
+        '$sc.TargetPath = \'wscript.exe\'; ' +
+        '$sc.Arguments = [char]34 + $env:INSTALL_DIR + \'\\Mostaza ArtTracks.vbs\' + [char]34; ' +
+        '$sc.WorkingDirectory = $env:INSTALL_DIR; ' +
+        '$sc.IconLocation = $env:INSTALL_DIR + \'\\arttrack.ico,0\'; ' +
+        '$sc.Description = \'Mostaza ArtTracks\'; ' +
+        '$sc.Save()"\r\n' +
+        '  echo Acceso directo opcional creado en el Escritorio.\r\n' +
+        ')\r\n' +
+        'set "ADD_STARTUP=S"\r\n' +
+        'set /p "ADD_STARTUP=Quieres que arranque automaticamente en la barra inferior (bandeja) al encender Windows? [S/N] (Enter=Si): "\r\n' +
+        'if /i not "%ADD_STARTUP%"=="N" (\r\n' +
+        '  powershell -NoProfile -ExecutionPolicy Bypass -Command "' +
+        '$startup = [Environment]::GetFolderPath(\'Startup\'); ' +
+        '$ws = New-Object -ComObject WScript.Shell; ' +
+        '$sc = $ws.CreateShortcut((Join-Path $startup \'Mostaza ArtTracks.lnk\')); ' +
+        '$sc.TargetPath = \'wscript.exe\'; ' +
+        '$sc.Arguments = [char]34 + $env:INSTALL_DIR + \'\\Mostaza ArtTracks.vbs\' + [char]34 + \' --tray\'; ' +
+        '$sc.WorkingDirectory = $env:INSTALL_DIR; ' +
+        '$sc.IconLocation = $env:INSTALL_DIR + \'\\arttrack.ico,0\'; ' +
+        '$sc.Save()"\r\n' +
+        '  echo Inicio automatico en bandeja activado.\r\n' +
+        ')\r\n' +
+        'echo.\r\n' +
+        'echo Abriendo Mostaza ArtTracks (ventana propia + icono en barra inferior)...\r\n' +
+        'start "" wscript.exe "%INSTALL_DIR%\\Mostaza ArtTracks.vbs"\r\n' +
+        'echo.\r\n' +
+        'echo Instalacion completada. Ya puedes buscar "Mostaza ArtTracks" en el Menu de Inicio.\r\n' +
+        'pause\r\n',
+    },
+    {
+      name: 'Desinstalar-Windows.bat',
+      content:
+        '@echo off\r\n' +
+        'setlocal\r\n' +
+        'echo Cerrando Mostaza ArtTracks...\r\n' +
+        'powershell -NoProfile -Command "try { Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/api/shutdown | Out-Null } catch {}"\r\n' +
+        'taskkill /f /im electron.exe /fi "WINDOWTITLE eq Mostaza ArtTracks*" >nul 2>nul\r\n' +
+        'powershell -NoProfile -ExecutionPolicy Bypass -Command "' +
+        '$paths = @(' +
+        '(Join-Path ([Environment]::GetFolderPath(\'Programs\')) \'Mostaza ArtTracks.lnk\'),' +
+        '(Join-Path ([Environment]::GetFolderPath(\'Desktop\')) \'Mostaza ArtTracks.lnk\'),' +
+        '(Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'Mostaza ArtTracks.lnk\'),' +
+        '(Join-Path ([Environment]::GetFolderPath(\'Startup\')) \'Mostaza ArtTracks Servidor.lnk\')' +
+        '); foreach ($p in $paths) { if (Test-Path $p) { Remove-Item $p -Force } }; ' +
+        'Remove-Item -Path \'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MostazaArtTracks\' -Recurse -Force -ErrorAction SilentlyContinue"\r\n' +
+        'set "INSTALL_DIR=%LOCALAPPDATA%\\Programs\\MostazaArtTracks"\r\n' +
+        'if exist "%INSTALL_DIR%" (\r\n' +
+        '  start "" /b cmd /c "timeout /t 2 /nobreak >nul & rmdir /s /q ""%INSTALL_DIR%"""\r\n' +
+        ')\r\n' +
+        'echo Mostaza ArtTracks desinstalado correctamente.\r\n' +
+        'pause\r\n',
+    },
+    {
       name: 'Crear-Acceso-Directo-Escritorio.bat',
       content:
         '@echo off\r\n' +
         'setlocal\r\n' +
-        'where node >nul 2>nul\r\n' +
-        'if errorlevel 1 (\r\n' +
-        '  echo Necesitas Node.js 18 o superior: https://nodejs.org\r\n' +
-        '  pause\r\n' +
-        '  exit /b 1\r\n' +
-        ')\r\n' +
         'set "APP_DIR=%~dp0"\r\n' +
         'if "%APP_DIR:~-1%"=="\\" set "APP_DIR=%APP_DIR:~0,-1%"\r\n' +
+        'if exist "%LOCALAPPDATA%\\Programs\\MostazaArtTracks\\Mostaza ArtTracks.vbs" set "APP_DIR=%LOCALAPPDATA%\\Programs\\MostazaArtTracks"\r\n' +
         'powershell -NoProfile -ExecutionPolicy Bypass -Command "' +
         '$desktop = [Environment]::GetFolderPath(\'Desktop\'); ' +
         '$ws = New-Object -ComObject WScript.Shell; ' +
@@ -1550,9 +2849,7 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
         '$sc.Description = \'Abrir Mostaza ArtTracks\'; ' +
         '$sc.Save()"\r\n' +
         'echo.\r\n' +
-        'echo Acceso directo "Mostaza ArtTracks" creado en tu Escritorio.\r\n' +
-        'echo Haz doble clic en el icono del Escritorio para abrir la WebApp sin consola.\r\n' +
-        'echo Para acceder desde el movil por Tailscale usa http://MostazaArtTracks:3000 (si Windows Firewall pregunta, pulsa Permitir acceso).\r\n' +
+        'echo Acceso directo opcional "Mostaza ArtTracks" creado en tu Escritorio.\r\n' +
         'echo.\r\n' +
         'pause\r\n',
     },
@@ -1563,17 +2860,18 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
         'setlocal\r\n' +
         'set "APP_DIR=%~dp0"\r\n' +
         'if "%APP_DIR:~-1%"=="\\" set "APP_DIR=%APP_DIR:~0,-1%"\r\n' +
+        'if exist "%LOCALAPPDATA%\\Programs\\MostazaArtTracks\\Mostaza ArtTracks.vbs" set "APP_DIR=%LOCALAPPDATA%\\Programs\\MostazaArtTracks"\r\n' +
         'powershell -NoProfile -ExecutionPolicy Bypass -Command "' +
         '$startup = [Environment]::GetFolderPath(\'Startup\'); ' +
         '$ws = New-Object -ComObject WScript.Shell; ' +
-        '$sc = $ws.CreateShortcut((Join-Path $startup \'Mostaza ArtTracks Servidor.lnk\')); ' +
+        '$sc = $ws.CreateShortcut((Join-Path $startup \'Mostaza ArtTracks.lnk\')); ' +
         '$sc.TargetPath = \'wscript.exe\'; ' +
-        '$sc.Arguments = [char]34 + $env:APP_DIR + \'\\Mostaza ArtTracks.vbs\' + [char]34 + \' --headless\'; ' +
+        '$sc.Arguments = [char]34 + $env:APP_DIR + \'\\Mostaza ArtTracks.vbs\' + [char]34 + \' --tray\'; ' +
         '$sc.WorkingDirectory = $env:APP_DIR; ' +
         '$sc.IconLocation = $env:APP_DIR + \'\\arttrack.ico,0\'; ' +
         '$sc.Save()"\r\n' +
         'echo.\r\n' +
-        'echo Servidor configurado para arrancar automaticamente en segundo plano al encender Windows (listo para Tailscale).\r\n' +
+        'echo Mostaza ArtTracks configurado para arrancar en la barra inferior (bandeja) al encender Windows.\r\n' +
         'pause\r\n',
     },
     {
@@ -1581,6 +2879,7 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
       content:
         '@echo off\r\n' +
         'powershell -NoProfile -Command "try { Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3000/api/shutdown | Out-Null; Write-Host \'Mostaza ArtTracks detenido correctamente.\' } catch { Write-Host \'El servidor no estaba ejecutandose.\' }"\r\n' +
+        'taskkill /f /im electron.exe /fi "WINDOWTITLE eq Mostaza ArtTracks*" >nul 2>nul\r\n' +
         'pause\r\n',
     },
     {
@@ -1589,7 +2888,8 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
         '# Configuración opcional de Mostaza ArtTracks (MostazaLabs)\n' +
         'PORT=3000\n' +
         'HOST=0.0.0.0\n' +
-        'TAILSCALE_HOSTNAME=MostazaArtTracks\n' +
+        '# Túnel público automático sin cuenta ni apps externas (pon false si solo lo quieres en local):\n' +
+        'CLOUDFLARE_TUNNEL=true\n' +
         '# Recomendado para IP doméstica (Core 5 210H / 16 GB RAM):\n' +
         'MAX_ACTIVE_USERS=6\n' +
         'MAX_PARALLEL_CURATIONS=3\n' +
@@ -1600,7 +2900,12 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
       name: 'iniciar-windows.bat',
       content:
         '@echo off\r\n' +
-        'echo Iniciando Mostaza ArtTracks (MostazaLabs)...\r\n' +
+        'cd /d "%~dp0"\r\n' +
+        'if exist "node_modules\\electron\\dist\\electron.exe" (\r\n' +
+        '  start "" wscript.exe "%~dp0Mostaza ArtTracks.vbs"\r\n' +
+        '  exit /b 0\r\n' +
+        ')\r\n' +
+        'echo Iniciando Mostaza ArtTracks en modo servidor (ejecuta Instalar-Windows.bat para la app de escritorio)...\r\n' +
         'where node >nul 2>nul\r\n' +
         'if errorlevel 1 (\r\n' +
         '  echo Necesitas Node.js 18 o superior: https://nodejs.org\r\n' +
@@ -1613,40 +2918,53 @@ export function buildLocalWebAppFiles(): LocalPackageFile[] {
     {
       name: 'iniciar-mac-linux.sh',
       executable: true,
-      content: '#!/usr/bin/env bash\ncd "$(dirname "$0")"\nnode server.mjs\n',
+      content:
+        '#!/usr/bin/env bash\n' +
+        'cd "$(dirname "$0")"\n' +
+        'if [ "${1:-}" = "--server-only" ]; then\n' +
+        '  exec node server.mjs\n' +
+        'fi\n' +
+        'if [ ! -d "node_modules/electron" ] && command -v npm >/dev/null 2>&1; then\n' +
+        '  echo "Instalando motor de escritorio independiente (solo primera vez)..."\n' +
+        '  npm install --no-audit --no-fund --omit=dev\n' +
+        'fi\n' +
+        'if [ -x "node_modules/.bin/electron" ]; then\n' +
+        '  exec ./node_modules/.bin/electron desktop/main.cjs "$@"\n' +
+        'else\n' +
+        '  exec node server.mjs\n' +
+        'fi\n',
     },
     {
       name: 'LEEME.txt',
-      content: `MOSTAZA ARTTRACKS (MostazaLabs) · WEBAPP LOCAL + ESCRITORIO + TAILSCALE
-========================================================================
+      content: `MOSTAZA ARTTRACKS (MostazaLabs) · APP DE ESCRITORIO INDEPENDIENTE + CLOUDFLARE QUICK TUNNEL
+===========================================================================================
 
-Requisito único: Node.js 18 o superior (https://nodejs.org). No requiere npm install.
+Requisito único de instalación: Node.js 18 o superior (https://nodejs.org).
 
-1. CREAR ICONO EN EL ESCRITORIO (WINDOWS):
-   - Descomprime esta carpeta en una ubicación fija (ej. C:\\MostazaArtTracks).
-   - Haz doble clic una sola vez en "Crear-Acceso-Directo-Escritorio.bat".
-   - Aparecerá el icono "Mostaza ArtTracks" en tu Escritorio. A partir de ahí, solo tienes
-     que pulsar ese icono (inicia el servidor oculto sin ventanas negras y abre el navegador).
-   - Opcional: ejecuta "Activar-Inicio-Con-Windows.bat" si quieres que el servidor arranque
-     solo al encender el PC para tenerlo siempre disponible desde el móvil por Tailscale.
-   - Para apagarlo en segundo plano, ejecuta "Detener-Mostaza-ArtTracks.bat".
+1. INSTALACIÓN EN WINDOWS (MENÚ DE INICIO + BANDEJA DEL SISTEMA):
+   - Descomprime esta carpeta y haz doble clic en "Instalar-Windows.bat".
+   - Se instalará en tu perfil como programa independiente (con su propio motor Chromium,
+     sin usar Edge ni Chrome) y aparecerá en el Menú de Inicio como "Mostaza ArtTracks"
+     y en Configuración -> Aplicaciones instaladas.
+   - Durante la instalación te preguntará de forma opcional si quieres crear también un
+     acceso directo en el Escritorio y si deseas que arranque en la barra inferior al
+     encender Windows.
+   - Cuando está funcionando, verás su icono en la barra inferior derecha (bandeja del
+     sistema, junto al reloj): al cerrar la ventana con la X sigue activa en segundo plano
+     para tu móvil; pulsa clic derecho en el icono de la barra para abrir, copiar el enlace
+     público o cerrarla por completo.
 
-2. EJECUCIÓN EN MAC Y LINUX:
+2. NAVEGADOR INTERNO PROPIO:
+   - Todos los enlaces (como YouTube Music) y búsquedas web desde la barra superior se abren
+     en pestañas dentro de la propia ventana de Mostaza ArtTracks, sin abrir Chrome ni Edge.
+
+3. EJECUCIÓN EN MAC Y LINUX:
    - Abre una terminal en esta carpeta y ejecuta: ./iniciar-mac-linux.sh
-     (o directamente: node server.mjs)
+     (usa ./iniciar-mac-linux.sh --server-only si solo quieres el servidor sin interfaz).
 
-3. ACCEDER DESDE TU MÓVIL CON TAILSCALE:
-   - El servidor escucha en todas las interfaces (0.0.0.0:3000).
-   - Si Windows Firewall pregunta la primera vez, pulsa "Permitir acceso".
-   - Con Tailscale activo en tu PC y en tu móvil, abre en el navegador del móvil:
-     http://MostazaArtTracks:3000  (o tu IP 100.x.x.x:3000 de Tailscale que verás arriba en la WebApp).
-   - Para que http://MostazaArtTracks:3000 resuelva sin mostrar el nombre real de tu equipo,
-     abre el panel web de Tailscale -> Machines -> "..." en tu PC -> Edit machine name -> mostazaarttracks.
-
-4. PROTECCIÓN DE RECURSOS Y AFORO:
-   - Por defecto admite hasta 6 visitantes simultáneos y 3 curaciones pesadas en paralelo
-     (con cola automática) para proteger tu IP doméstica de bloqueos de YouTube y mantener
-     el portátil fluido. Puedes ajustar MAX_ACTIVE_USERS en un archivo .env si lo deseas.
+4. ACCESO MÓVIL Y EXTERNO (CLOUDFLARE QUICK TUNNEL):
+   - Al arrancar, descarga automáticamente cloudflared la primera vez en "bin/" y genera una
+     URL pública https://xxxx.trycloudflare.com sin cuentas ni Tailscale.
 
 MostazaLabs: División comercial de la Asociación Pirata Ibérica.
 `,

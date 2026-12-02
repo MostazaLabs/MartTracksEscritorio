@@ -15,6 +15,7 @@ const zip = new JSZip();
 
 for (const file of files) {
   const dest = path.join(outDir, file.name);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(dest, file.content);
   if (file.executable) {
     fs.chmodSync(dest, 0o755);
@@ -29,12 +30,14 @@ for (const file of files) {
 // 1. Validate generated JS syntax
 execSync(`node --check "${path.join(outDir, 'server.mjs')}"`, { stdio: 'inherit' });
 execSync(`node --check "${path.join(outDir, 'launcher.mjs')}"`, { stdio: 'inherit' });
+execSync(`node --check "${path.join(outDir, 'desktop', 'main.cjs')}"`, { stdio: 'inherit' });
+execSync(`node --check "${path.join(outDir, 'desktop', 'preload.cjs')}"`, { stdio: 'inherit' });
 
 // 2. Live smoke test of the standalone PC server
 const testPort = '3467';
 const child = spawn(process.execPath, [path.join(outDir, 'server.mjs'), '--headless'], {
   cwd: outDir,
-  env: { ...process.env, PORT: testPort, HOST: '127.0.0.1' },
+  env: { ...process.env, PORT: testPort, HOST: '127.0.0.1', CLOUDFLARE_TUNNEL: 'false' },
   stdio: 'pipe',
 });
 
@@ -45,7 +48,7 @@ for (let i = 0; i < 20; i++) {
     const netRes = await fetch(`http://127.0.0.1:${testPort}/api/network-info`);
     if (netRes.ok) {
       const info = await netRes.json();
-      if (info.maxActiveUsers !== 6 || info.hostname !== 'MostazaArtTracks') {
+      if (info.maxActiveUsers !== 6 || !info.tunnel || info.tunnel.status !== 'stopped') {
         throw new Error(`Unexpected network-info payload: ${JSON.stringify(info)}`);
       }
       const htmlRes = await fetch(`http://127.0.0.1:${testPort}/`);
@@ -76,10 +79,18 @@ if (!ready) {
 const outZipPath = path.join(root, 'Mostaza-ArtTracks-PC.zip');
 let builtWithSystemZip = false;
 try {
-  execSync(
-    `python3 -c "import os, zipfile; z=zipfile.ZipFile('${outZipPath.replace(/'/g, "\\'")}', 'w', zipfile.ZIP_DEFLATED); [z.write(os.path.join('${outDir.replace(/'/g, "\\'")}', f), f) for f in sorted(os.listdir('${outDir.replace(/'/g, "\\'")}'))]; z.close()"`,
-    { stdio: 'inherit' }
-  );
+  const pyScript = [
+    'import os, zipfile',
+    `out_dir = r'${outDir}'`,
+    `zip_path = r'${outZipPath}'`,
+    "with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as z:",
+    '    for r, _dirs, fs_list in os.walk(out_dir):',
+    '        for f in sorted(fs_list):',
+    '            full = os.path.join(r, f)',
+    "            rel = os.path.relpath(full, out_dir).replace(os.sep, '/')",
+    '            z.write(full, rel)',
+  ].join('\n');
+  execSync(`python3 -c "${pyScript.replace(/"/g, '\\"')}"`, { stdio: 'inherit' });
   builtWithSystemZip = true;
 } catch {
   // Fallback to JSZip below
